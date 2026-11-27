@@ -16,6 +16,7 @@ const CHARACTER_LIMITS: Record<string, number> = {
     'nai-diffusion-4-5-full': 6,
     'nai-diffusion-4-5-curated': 6,
     'nai-diffusion-5-full': 22,
+    'nai-diffusion-5-full-medium': 22,
     'nai-diffusion-5-curated': 22,
 }
 

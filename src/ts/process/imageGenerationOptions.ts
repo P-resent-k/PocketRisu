@@ -18,6 +18,7 @@ export interface NAIImageGenerationOptions {
 }
 
 export interface ImageGenerationOptions {
+    name?: string
     orientation?: ImageOrientation
     nai?: NAIImageGenerationOptions
 }
@@ -30,7 +31,7 @@ const SAMPLERS = new Set([
 const NOISE_SCHEDULES = new Set(['native', 'karras', 'exponential', 'polyexponential'])
 // Request model IDs, not the model_name/model_hash metadata of a generated PNG.
 export const NAI_IMAGE_MODELS = new Set([
-    'nai-diffusion-5-full', 'nai-diffusion-5-curated',
+    'nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-5-full-medium',
     'nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated',
     'nai-diffusion-4-full', 'nai-diffusion-4-curated', 'nai-diffusion-4-curated-preview',
     'nai-diffusion-3', 'nai-diffusion-furry-3', 'nai-diffusion-2',
@@ -47,7 +48,8 @@ export function validateImageGenerationOptions(options: unknown, provider?: stri
     if (options == null) return
     if (!isRecord(options)) return 'Image generation options must be an object.'
     for (const key of Object.keys(options)) {
-        if (key !== 'orientation' && key !== 'nai') return `Unknown image generation option: ${key}`
+        // Inlay names are handled by the caller, which ignores non-string values.
+        if (key !== 'orientation' && key !== 'nai' && key !== 'name') return `Unknown image generation option: ${key}`
     }
     if (options.orientation != null && options.orientation !== 'landscape' && options.orientation !== 'portrait') {
         return 'Image orientation must be landscape or portrait, received ' + String(options.orientation)

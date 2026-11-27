@@ -158,6 +158,23 @@ describe('NovelAI request-local parameters', () => {
     expect(requestParameters().skip_cfg_above_sigma).toBeCloseTo(1024 * 0.05766)
   })
 
+  test('supports named V5 medium requests without attaching Vibe encodings', async () => {
+    db.NAIImgModel = 'nai-diffusion-4-5-full'
+    db.NAIImgConfig.reference_mode = 'vibe'
+    db.NAIImgConfig.vibe_data = { encodings: {
+      'v4-5full': { example: { encoding: 'v45-encoding', params: { information_extracted: 1 } } },
+    } } as never
+    const result = await generateAIImage('scene | person', {} as never, 'lowres | blur', 'inlay', {
+      name: 'named-inlay', nai: { model: 'nai-diffusion-5-full-medium' },
+    })
+    expect(result).toBe('data:image/png;base64,test')
+    const body = vi.mocked(globalFetch).mock.calls[0][1].body as any
+    expect(body.model).toBe('nai-diffusion-5-full-medium')
+    expect(body.parameters.v4_prompt.caption.char_captions).toHaveLength(1)
+    expect(body.parameters.reference_image_multiple).toEqual([])
+    expect(body.parameters).not.toHaveProperty('name')
+  })
+
   test('treats null and undefined override values as omitted', async () => {
     await generateAIImage('scene', {} as never, '', 'inlay', {
       nai: { model: null, steps: null, scale: undefined, cfg_rescale: 0 },

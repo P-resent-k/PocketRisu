@@ -52,13 +52,15 @@ CFG 값의 키는 `cfg`가 아니라 `scale`입니다. 숫자 문자열(`"20"`)�
 
 노이즈 스케줄: `native`, `karras`, `exponential`, `polyexponential`.
 
-모델: `nai-diffusion-5-full`, `nai-diffusion-5-curated`, `nai-diffusion-4-5-full`, `nai-diffusion-4-5-curated`, `nai-diffusion-4-full`, `nai-diffusion-4-curated`, `nai-diffusion-4-curated-preview`, `nai-diffusion-3`, `nai-diffusion-furry-3`, `nai-diffusion-2`.
+모델: `nai-diffusion-5-full`, `nai-diffusion-5-curated`, `nai-diffusion-5-full-medium`, `nai-diffusion-4-5-full`, `nai-diffusion-4-5-curated`, `nai-diffusion-4-full`, `nai-diffusion-4-curated`, `nai-diffusion-4-curated-preview`, `nai-diffusion-3`, `nai-diffusion-furry-3`, `nai-diffusion-2`.
 
 `model`은 생성 요청 본문의 최상위 `model`로 전달합니다. 캐릭터 수 제한, Variety+, SMEA, 참조 이미지 처리도 이 요청의 모델을 기준으로 결정합니다. 기타봇의 모델 선택값은 바꾸지 않습니다. 첨부한 V5 결과의 `model_name: "NovelAI Diffusion V5"`에 해당하는 생성 모델 ID는 `nai-diffusion-5-full`입니다. `model_name`과 `model_hash`는 결과 메타데이터이며 입력 키로 허용하지 않습니다. 이 기능은 `0ADF9AB7` 같은 해시로 서버의 특정 모델 버전을 고정하지 않습니다.
 
 `orientation`은 `nai` 밖에 둡니다. 너비·높이의 기본값과 요청값을 합친 뒤, `landscape`이면 긴 변을 너비에, `portrait`이면 긴 변을 높이에 배치합니다. 지정한 너비·높이를 그대로 사용할 때는 방향을 생략합니다. Variety+를 지원하는 기존 모델에서는 최종 해상도로 관련 값을 계산합니다.
 
 ## LightBoard 연동
+
+v1.18.0의 인레이 이름 옵션 `name`도 `nai` 밖에서 함께 사용할 수 있습니다. 예: `{ name = "scene-image", nai = { model = "nai-diffusion-5-full-medium" } }`. 이름은 인레이 저장에만 쓰며 NovelAI 요청 파라미터에는 넣지 않습니다.
 
 이 변경은 PocketRisu의 호출 API를 확장합니다. 로어북의 `[Parameters]`를 읽는 작업은 모듈 또는 `lightboard.image`가 담당합니다. 읽은 설정을 `options.nai`에 넣고, 중간 함수가 네 번째 인자를 최종 `generateImage` 호출까지 전달해야 합니다.
 

@@ -87,6 +87,7 @@ describe('NovelAI character prompts', () => {
         ['nai-diffusion-4-full', 6], ['nai-diffusion-4-curated', 6], ['nai-diffusion-4-curated-preview', 6],
         ['nai-diffusion-4-5-full', 6], ['nai-diffusion-4-5-curated', 6],
         ['nai-diffusion-5-full', 22], ['nai-diffusion-5-curated', 22],
+        ['nai-diffusion-5-full-medium', 22],
     ])('accepts the limit and rejects overflow on %s', (model, limit) => {
         const prompt = 'scene' + ' | character'.repeat(Number(limit))
         expect(buildNAICharacterPrompts(String(model), prompt, '').positive.char_captions).toHaveLength(Number(limit))
