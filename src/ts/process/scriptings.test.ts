@@ -237,6 +237,76 @@ test('passes API results to Lua as plain tables without JS constructors', async 
   expect(result.res).toEqual({ type: 'table', hasConstructor: false })
 })
 
+test('passes nested image overrides from a real Lua table and preserves zero values', async () => {
+  const { generateAIImage } = await import('./stableDiff')
+  const { writeInlayImage } = await import('./files/inlays')
+  const { getDatabase } = await import('../storage/database.svelte')
+  vi.mocked(getDatabase).mockReturnValue({ sdProvider: 'novelai', characters: [] } as never)
+  vi.mocked(generateAIImage).mockReset().mockResolvedValue('data:image/png;base64,test')
+  vi.mocked(writeInlayImage).mockResolvedValue('test-inlay')
+  vi.stubGlobal('Image', class { src = '' })
+
+  const result = await runScripted(`
+    onStart = async(function(id)
+      return generateImage(id, "scene | character", "negative | ", {
+        orientation = "portrait",
+        nai = { model = "nai-diffusion-5-full", steps = 20, scale = 7, cfg_rescale = 0, seed = 0, uncond_scale = 0 }
+      }):await()
+    end)
+  `, { char: {} as never, chat: { message: [] } as never, lowLevelAccess: true, mode: 'start' })
+
+  expect(result.res).toBe('{{inlay::test-inlay}}')
+  expect(generateAIImage).toHaveBeenCalledExactlyOnceWith('scene | character', {}, 'negative | ', 'inlay', {
+    orientation: 'portrait', nai: { model: 'nai-diffusion-5-full', steps: 20, scale: 7, cfg_rescale: 0, seed: 0, uncond_scale: 0 },
+  })
+})
+
+test.each(['nil', '{}', '{ orientation = "landscape" }', '{ nai = {} }'])(
+  'keeps legacy Lua image calls working with options %s', async (options) => {
+    const { generateAIImage } = await import('./stableDiff')
+    vi.mocked(generateAIImage).mockReset().mockResolvedValue(false)
+    await runScripted(`
+      onStart = async(function(id)
+        return generateImage(id, "scene", "", ${options}):await()
+      end)
+    `, { char: {} as never, chat: { message: [] } as never, lowLevelAccess: true, mode: 'start' })
+    expect(generateAIImage).toHaveBeenCalledOnce()
+  }
+)
+
+test.each([
+  ['{ nai = { steps = "20" } }', 'options.nai.steps'],
+  ['{ nai = { cfg = 7 } }', 'options.nai.cfg'],
+  ['{ nai = { model = "unknown" } }', 'options.nai.model'],
+  ['{ nai = { model_hash = "0ADF9AB7" } }', 'options.nai.model_hash'],
+  ['{ steps = 20 }', 'steps'],
+  ['{ orientation = "square" }', 'orientation'],
+  ['{ nai = "invalid" }', 'options.nai'],
+  ['"invalid"', 'object'],
+])('returns a useful image option error to Lua for %s', async (options, field) => {
+  const { generateAIImage } = await import('./stableDiff')
+  vi.mocked(generateAIImage).mockClear()
+  const result = await runScripted(`
+    onStart = async(function(id)
+      return generateImage(id, "scene", "", ${options}):await()
+    end)
+  `, { char: {} as never, chat: { message: [] } as never, lowLevelAccess: true, mode: 'start' })
+  expect(result.res).toMatch(/^Error: /)
+  expect(result.res).toContain(field)
+  expect(generateAIImage).not.toHaveBeenCalled()
+})
+
+test('image overrides do not bypass Lua low-level access checks', async () => {
+  const { generateAIImage } = await import('./stableDiff')
+  vi.mocked(generateAIImage).mockClear()
+  await runScripted(`
+    onStart = async(function(id)
+      return generateImage(id, "scene", "", { nai = { steps = 20 } }):await()
+    end)
+  `, { char: {} as never, chat: { message: [] } as never, lowLevelAccess: false, mode: 'start' })
+  expect(generateAIImage).not.toHaveBeenCalled()
+})
+
 test.each(['button', 'form'] as const)('keeps a %s script on the chat it started on', async (type) => {
   const started = { message: [], scriptstate: {} }
   const opened = { message: [], scriptstate: {} }

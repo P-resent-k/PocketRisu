@@ -8,6 +8,7 @@ import { ReloadChatPointer, ReloadGUIPointer, selectedCharID } from "../stores.s
 import { alertSelect, alertError, alertInput, alertNormal, alertConfirm } from "../alert";
 import { HypaProcesser } from "./memory/hypamemory";
 import { generateAIImage, type ImageGenerationOptions } from "./stableDiff";
+import { validateImageGenerationOptions } from './imageGenerationOptions';
 import { writeInlayImage, getInlayAsset } from "./files/inlays";
 import type { OpenAIChat, MultiModal } from "./index.svelte";
 import { requestChatData, type StreamResponseChunk } from "./request/request";
@@ -410,10 +411,8 @@ export async function runScripted(code:string, arg:{
                 if(!ScriptingLowLevelIds.has(id)){
                     return
                 }
-                const orientation = options?.orientation
-                if(orientation !== undefined && orientation !== 'landscape' && orientation !== 'portrait'){
-                    return 'Error: Image orientation must be landscape or portrait, received ' + orientation
-                }
+                const optionsError = validateImageGenerationOptions(options, getDatabase().sdProvider)
+                if (optionsError) return 'Error: ' + optionsError
 
                 const gen = await generateAIImage(value, char as character, negValue, 'inlay', options)
                 if(!gen){

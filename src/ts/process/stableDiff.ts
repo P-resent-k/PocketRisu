@@ -8,6 +8,10 @@ import { CharEmotion } from "../stores.svelte"
 import type { OpenAIChat } from "./index.svelte"
 import { processZip } from "./processzip"
 import random from "lodash/random"
+import { resolveNAIImageParameters, validateImageGenerationOptions, type ImageGenerationOptions } from './imageGenerationOptions'
+import { buildNAICharacterPrompts } from './naiCharacterPrompts'
+export { applyImageOrientation } from './imageGenerationOptions'
+export type { ImageGenerationOptions, ImageOrientation, NAIImageGenerationOptions } from './imageGenerationOptions'
 
 function describeFormData(formData: FormData): string {
     const parts: string[] = []
@@ -76,6 +80,11 @@ export async function stableDiff(currentChar:character,prompt:string){
 
 export async function generateAIImage(genPrompt:string, currentChar:character, neg:string, returnSdData:string, options?:ImageGenerationOptions):Promise<string|false>{
     const db = getDatabase()
+    const optionsError = validateImageGenerationOptions(options, db.sdProvider)
+    if (optionsError) {
+        notifyError(optionsError)
+        return false
+    }
     console.log(db.sdProvider)
     if(db.sdProvider === 'webui'){
 
@@ -136,7 +145,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         }
     }
     if(db.sdProvider === 'novelai'){
-        const dimensions = applyImageOrientation(db.NAIImgConfig.width, db.NAIImgConfig.height, options?.orientation)
+        const model = options?.nai?.model ?? db.NAIImgModel
+        const parameters = resolveNAIImageParameters(db.NAIImgConfig, options)
 
         genPrompt = genPrompt
             .replaceAll('\\(', "♧")
@@ -146,31 +156,39 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             .replaceAll('♧','(')
             .replaceAll('♤',')')
 
+        let prompts: ReturnType<typeof buildNAICharacterPrompts>
+        try {
+            prompts = buildNAICharacterPrompts(model, genPrompt, neg)
+        } catch (error) {
+            notifyError(error instanceof Error ? error.message : String(error))
+            return false
+        }
+
         let reqlist:any = {}
 
         const commonReq = {
             body: {
-                "input": genPrompt,
-                "model": db.NAIImgModel,
+                "input": prompts.positive.base_caption,
+                "model": model,
                 "parameters": {
                     "params_version": 3,
                     "add_original_image": true,
-                    "cfg_rescale": db.NAIImgConfig.cfg_rescale,
+                    "cfg_rescale": parameters.cfg_rescale,
                     "controlnet_strength": 1,
-                    "dynamic_thresholding": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') || db.NAIImgModel.includes('nai-diffusion-2') ? db.NAIImgConfig.decrisp : false,
+                    "dynamic_thresholding": model.includes('nai-diffusion-3') || model.includes('nai-diffusion-furry-3') || model.includes('nai-diffusion-2') ? db.NAIImgConfig.decrisp : false,
                     "n_samples": 1,
-                    "width": dimensions.width,
-                    "height": dimensions.height,
-                    "sampler": db.NAIImgConfig.sampler,
-                    "steps": db.NAIImgConfig.steps,
-                    "scale": db.NAIImgConfig.scale,
-                    "negative_prompt": neg,
-                    "sm": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') || db.NAIImgModel.includes('nai-diffusion-2') ? db.NAIImgConfig.sm : undefined,
-                    "sm_dyn": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') ? db.NAIImgConfig.sm_dyn : undefined,
-                    "noise_schedule": db.NAIImgConfig.noise_schedule,
+                    "width": parameters.width,
+                    "height": parameters.height,
+                    "sampler": parameters.sampler,
+                    "steps": parameters.steps,
+                    "scale": parameters.scale,
+                    "negative_prompt": prompts.negative.base_caption,
+                    "sm": model.includes('nai-diffusion-3') || model.includes('nai-diffusion-furry-3') || model.includes('nai-diffusion-2') ? db.NAIImgConfig.sm : undefined,
+                    "sm_dyn": model.includes('nai-diffusion-3') || model.includes('nai-diffusion-furry-3') ? db.NAIImgConfig.sm_dyn : undefined,
+                    "noise_schedule": parameters.noise_schedule,
                     "normalize_reference_strength_multiple":true,
                     "ucPreset": 3,
-                    "uncond_scale": 1,
+                    "uncond_scale": parameters.uncond_scale,
                     "qualityToggle": false,
                     "legacy_v3_extend": false,
                     "legacy": false,
@@ -179,18 +197,12 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     "use_coords": false,
                     "legacy_uc": db.NAIImgConfig.legacy_uc,
                     "v4_prompt":{
-                        caption:{
-                            base_caption:genPrompt,
-                            char_captions: []
-                        },
+                        caption: prompts.positive,
                         use_coords: false,
                         use_order: true,
                     },
                     "v4_negative_prompt":{
-                        caption:{
-                            base_caption:neg,
-                            char_captions: []
-                        },
+                        caption: prompts.negative,
                         legacy_uc: db.NAIImgConfig.legacy_uc,
                     },
                     "reference_image_multiple" : [],
@@ -200,8 +212,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     "strength": undefined,
                     "noise": undefined,
                     //add additional parameters
-                    "seed": random(0, 2**32-1),
-                    "extra_noise_seed": random(0, 2**32-1),
+                    "seed": parameters.seed ?? random(0, 2**32-1),
+                    "extra_noise_seed": parameters.extra_noise_seed ?? random(0, 2**32-1),
                     "prefer_brownian": true,
                     "deliberate_euler_ancestral_bug": false,
                     "skip_cfg_above_sigma": null,
@@ -220,27 +232,27 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
 
         // Add Variety+ option 
         if(db.NAIImgConfig.variety_plus) {
-            if(db.NAIImgModel.includes('nai-diffusion-4-full') || db.NAIImgModel.includes('nai-diffusion-4-curated')
-            || db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3')) {
-                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(db.NAIImgConfig.width * db.NAIImgConfig.height) * 0.01889;
+            if(model.includes('nai-diffusion-4-full') || model.includes('nai-diffusion-4-curated')
+            || model.includes('nai-diffusion-3') || model.includes('nai-diffusion-furry-3')) {
+                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(parameters.width * parameters.height) * 0.01889;
             }
-            if(db.NAIImgModel.includes('nai-diffusion-4-5-full') || db.NAIImgModel.includes('nai-diffusion-4-5-curated')) {
-                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(db.NAIImgConfig.width * db.NAIImgConfig.height) * 0.05766;
+            if(model.includes('nai-diffusion-4-5-full') || model.includes('nai-diffusion-4-5-curated')) {
+                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(parameters.width * parameters.height) * 0.05766;
             }
         }
 
         // Add vibe reference_image_multiple if exists.
         // V5 models do not support Vibe Transfer — never attach encodings
         // saved from V4/V4.5 use (the stored vibe_data itself is kept).
-        const naiV5Model = db.NAIImgModel === 'nai-diffusion-5-full' || db.NAIImgModel === 'nai-diffusion-5-curated'
+        const naiV5Model = model === 'nai-diffusion-5-full' || model === 'nai-diffusion-5-curated'
         if(!naiV5Model && db.NAIImgConfig.reference_mode === 'vibe' && db.NAIImgConfig.vibe_data) {
             const vibeData = db.NAIImgConfig.vibe_data;
             // Determine which model to use based on vibe_model_selection or fallback to current model
             const modelKey = db.NAIImgConfig.vibe_model_selection || 
-                            (db.NAIImgModel.includes('nai-diffusion-4-full') ? 'v4full' : 
-                             db.NAIImgModel.includes('nai-diffusion-4-curated') ? 'v4curated' : 
-                             db.NAIImgModel.includes('nai-diffusion-4-5-full') ? 'v4-5full' :
-                             db.NAIImgModel.includes('nai-diffusion-4-5-curated') ? 'v4-5curated' : null);
+                            (model.includes('nai-diffusion-4-full') ? 'v4full' :
+                             model.includes('nai-diffusion-4-curated') ? 'v4curated' :
+                             model.includes('nai-diffusion-4-5-full') ? 'v4-5full' :
+                             model.includes('nai-diffusion-4-5-curated') ? 'v4-5curated' : null);
 
             if(modelKey && vibeData.encodings && vibeData.encodings[modelKey]) {
                 // Initialize arrays if they don't exist
@@ -273,7 +285,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         }
 
         if(db.NAIImgConfig.reference_mode === 'character' &&
-            (db.NAIImgModel.includes('nai-diffusion-4-5-full') || db.NAIImgModel.includes('nai-diffusion-4-5-curated'))
+            (model.includes('nai-diffusion-4-5-full') || model.includes('nai-diffusion-4-5-curated'))
         ) {
             let base64img = ''
             if(!db.NAIImgConfig.character_image || db.NAIImgConfig.character_image === ''){
@@ -979,34 +991,4 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         }
     }
     return ''
-}
-
-export type ImageOrientation = 'landscape' | 'portrait'
-
-export interface ImageGenerationOptions {
-    orientation?: ImageOrientation
-}
-
-/**
- * Places the longer edge on the width for landscape and on the height for portrait.
- */
-export function applyImageOrientation(width: number, height: number, orientation?: ImageOrientation) {
-    if (!orientation) {
-        return { height, width }
-    }
-
-    const longerEdge = Math.max(height, width)
-    const shorterEdge = Math.min(height, width)
-
-    if (orientation === 'landscape') {
-        return {
-            height: shorterEdge,
-            width: longerEdge,
-        }
-    }
-
-    return {
-        height: longerEdge,
-        width: shorterEdge,
-    }
 }
