@@ -264,7 +264,8 @@ test('passes nested image overrides from a real Lua table and preserves zero val
   expect(writeInlayImage).toHaveBeenLastCalledWith(expect.anything(), { name: 'named-inlay' })
 })
 
-test.each(['nil', '{}', '{ orientation = "landscape" }', '{ nai = {} }'])(
+test.each(['nil', '{}', '{ orientation = "landscape" }', '{ nai = {} }',
+  '{ characters = { { prompt = "A", x = 0.3 } }, use_coords = true }'])(
   'keeps legacy Lua image calls working with options %s', async (options) => {
     const { generateAIImage } = await import('./stableDiff')
     vi.mocked(generateAIImage).mockReset().mockResolvedValue(false)
@@ -279,6 +280,7 @@ test.each(['nil', '{}', '{ orientation = "landscape" }', '{ nai = {} }'])(
 
 test.each([
   ['{ nai = { steps = "20" } }', 'options.nai.steps'],
+  ['{ characters = { foo = "A" } }', 'Image characters must be a list'],
   ['{ nai = { cfg = 7 } }', 'options.nai.cfg'],
   ['{ nai = { model = "unknown" } }', 'options.nai.model'],
   ['{ nai = { model_hash = "0ADF9AB7" } }', 'options.nai.model_hash'],

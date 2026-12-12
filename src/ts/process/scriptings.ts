@@ -2,6 +2,7 @@ import { asBuffer } from 'src/ts/util';
 import { getChatVar, getChatVarOf, getGlobalChatVar, setChatVar, setChatVarOf } from "../parser/chatVar.svelte";
 import { hasher, type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
 import { LuaEngine, LuaFactory } from "wasmoon";
+import luaWasmUrl from "wasmoon/dist/glue.wasm?url";
 import { getCurrentCharacter, getCurrentChat, getDatabase, setDatabase, type Chat, type character, type Message, type triggerscript } from "../storage/database.svelte";
 import { get } from "svelte/store";
 import { ReloadChatPointer, ReloadGUIPointer, selectedCharID } from "../stores.svelte";
@@ -443,24 +444,30 @@ export async function runScripted(code:string, arg:{
                 }
             })
 
-            declareAPI('generateImage', async (id: string, value: string, negValue: string = '', options?: ImageGenerationOptions & { name?: string }) => {
+            declareAPI('generateImage', async (id: string, value: string, negValue: string = '', options?: ImageGenerationOptions) => {
                 if(!ScriptingLowLevelIds.has(id)){
                     return
                 }
                 const optionsError = validateImageGenerationOptions(options, getDatabase().sdProvider)
                 if (optionsError) return 'Error: ' + optionsError
 
-                const gen = await generateAIImage(value, char as character, negValue, 'inlay', options)
-                if(!gen){
+                try {
+                    const gen = await generateAIImage(value, char as character, negValue, 'inlay', options)
+                    if(!gen){
+                        return 'Error: Image generation failed'
+                    }
+
+                    const imgHTML = new Image()
+                    imgHTML.src = gen
+
+                    const name = typeof options?.name === 'string' && options.name ? options.name : undefined
+                    const inlay = await writeInlayImage(imgHTML, { name })
+                    return `{{inlay::${inlay}}}`
+                } catch (error) {
+                    // Keep failures inside the script instead of aborting the whole run
+                    console.error('Error in generateImage:', error)
                     return 'Error: Image generation failed'
                 }
-
-                const imgHTML = new Image()
-                imgHTML.src = gen
-
-                const name = typeof options?.name === 'string' && options.name ? options.name : undefined
-                const inlay = await writeInlayImage(imgHTML, { name })
-                return `{{inlay::${inlay}}}`
             })
 
             declareAPI('getCharacterImageMain', async (id:string) => {
@@ -1256,7 +1263,8 @@ export async function runScripted(code:string, arg:{
 }
 
 async function makeLuaFactory(){
-    const _luaFactory = new LuaFactory()
+    const nodeRuntime = typeof process === 'object' && !!process.versions?.node
+    const _luaFactory = new LuaFactory(nodeRuntime ? undefined : luaWasmUrl)
     async function mountFile(name:string){
         let code = ''
         for(let i = 0; i < 3; i++){

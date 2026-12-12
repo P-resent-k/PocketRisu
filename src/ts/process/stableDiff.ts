@@ -9,7 +9,8 @@ import type { OpenAIChat } from "./index.svelte"
 import { processZip } from "./processzip"
 import random from "lodash/random"
 import { resolveNAIImageParameters, validateImageGenerationOptions, type ImageGenerationOptions } from './imageGenerationOptions'
-import { buildNAICharacterPrompts } from './naiCharacterPrompts'
+import { buildNAICharacterPrompts, naiEmphasis } from './naiCharacterPrompts'
+import { buildNAIPipePrompts } from './naiPipePrompts'
 export { applyImageOrientation } from './imageGenerationOptions'
 export type { ImageGenerationOptions, ImageOrientation, NAIImageGenerationOptions } from './imageGenerationOptions'
 
@@ -148,17 +149,17 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         const model = options?.nai?.model ?? db.NAIImgModel
         const parameters = resolveNAIImageParameters(db.NAIImgConfig, options)
 
-        genPrompt = genPrompt
-            .replaceAll('\\(', "♧")
-            .replaceAll('\\)', "♤")
-            .replaceAll('(','{')
-            .replaceAll(')','}')
-            .replaceAll('♧','(')
-            .replaceAll('♤',')')
+        genPrompt = naiEmphasis(genPrompt)
+        const { useCoords, posCharCaptions, negCharCaptions, characterPrompts } =
+            buildNAICharacterPrompts(model.startsWith('nai-diffusion-4') ? options : undefined)
 
-        let prompts: ReturnType<typeof buildNAICharacterPrompts>
+        let prompts: ReturnType<typeof buildNAIPipePrompts>
         try {
-            prompts = buildNAICharacterPrompts(model, genPrompt, neg)
+            // Explicit V4 characters take precedence; never split their base prompt a second time.
+            prompts = characterPrompts ? {
+                positive: { base_caption: genPrompt, char_captions: posCharCaptions },
+                negative: { base_caption: neg, char_captions: negCharCaptions },
+            } : buildNAIPipePrompts(model, genPrompt, neg)
         } catch (error) {
             notifyError(error instanceof Error ? error.message : String(error))
             return false
@@ -194,11 +195,12 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     "legacy": false,
                     //add v4
                     "autoSmea": false,
-                    "use_coords": false,
+                    "use_coords": useCoords,
+                    "characterPrompts": characterPrompts,
                     "legacy_uc": db.NAIImgConfig.legacy_uc,
                     "v4_prompt":{
                         caption: prompts.positive,
-                        use_coords: false,
+                        use_coords: useCoords,
                         use_order: true,
                     },
                     "v4_negative_prompt":{

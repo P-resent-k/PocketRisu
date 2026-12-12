@@ -1,3 +1,4 @@
+import { isNAICharacterList, type NAIImageGenOptions } from './naiCharacterPrompts'
 import type { NAIImgConfig } from '../storage/database.svelte'
 
 export type ImageOrientation = 'landscape' | 'portrait'
@@ -17,7 +18,7 @@ export interface NAIImageGenerationOptions {
     uncond_scale?: number
 }
 
-export interface ImageGenerationOptions {
+export interface ImageGenerationOptions extends NAIImageGenOptions {
     name?: string
     orientation?: ImageOrientation
     nai?: NAIImageGenerationOptions
@@ -48,12 +49,12 @@ export function validateImageGenerationOptions(options: unknown, provider?: stri
     if (options == null) return
     if (!isRecord(options)) return 'Image generation options must be an object.'
     for (const key of Object.keys(options)) {
-        // Inlay names are handled by the caller, which ignores non-string values.
-        if (key !== 'orientation' && key !== 'nai' && key !== 'name') return `Unknown image generation option: ${key}`
+        if (!['orientation', 'nai', 'name', 'characters', 'use_coords'].includes(key)) return `Unknown image generation option: ${key}`
     }
     if (options.orientation != null && options.orientation !== 'landscape' && options.orientation !== 'portrait') {
         return 'Image orientation must be landscape or portrait, received ' + String(options.orientation)
     }
+    if (!isNAICharacterList(options.characters)) return 'Image characters must be a list with no gaps or named keys'
     if (options.nai == null) return
     if (!isRecord(options.nai)) return 'Image generation options.nai must be an object.'
     if (provider !== undefined && provider !== 'novelai') {

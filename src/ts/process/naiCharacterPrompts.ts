@@ -1,102 +1,88 @@
-interface NAICharacterCaption {
-    char_caption: string
-    centers: { x: number, y: number }[]
+/** NAI clamps character centers to 0~0.9, and treats (0, 0) as automatic placement. */
+const NAI_POSITION_MIN = 0
+const NAI_POSITION_MAX = 0.9
+
+export interface NAICharacterPrompt{
+    /** Positive prompt for this character */
+    prompt: string
+    /** Optional negative prompt for this character */
+    negative?: string
+    /** Optional horizontal position (0~0.9). 0 or omitted means automatic placement */
+    x?: number
+    /** Optional vertical position (0~0.9). 0 or omitted means automatic placement */
+    y?: number
 }
 
-interface NAICaption {
-    base_caption: string
-    char_captions: NAICharacterCaption[]
+export interface NAIImageGenOptions{
+    /** Per-character prompts for NAI v4/v4.5 multi-character prompting */
+    characters?: NAICharacterPrompt[]
+    /** Force coordinate-based placement. Defaults to true when any character supplies a non-zero x/y */
+    use_coords?: boolean
 }
 
-// Keep legacy prompt mixing intact on models without character prompts.
-const CHARACTER_LIMITS: Record<string, number> = {
-    'nai-diffusion-4-full': 6,
-    'nai-diffusion-4-curated': 6,
-    'nai-diffusion-4-curated-preview': 6,
-    'nai-diffusion-4-5-full': 6,
-    'nai-diffusion-4-5-curated': 6,
-    'nai-diffusion-5-full': 22,
-    'nai-diffusion-5-full-medium': 22,
-    'nai-diffusion-5-curated': 22,
+const naiPosition = (value:unknown):number => {
+    if(typeof value !== 'number' || !Number.isFinite(value)){
+        return NAI_POSITION_MIN
+    }
+    return Math.min(NAI_POSITION_MAX, Math.max(NAI_POSITION_MIN, value))
+}
+
+/** Convert SD-style () emphasis to NAI-style {} emphasis, preserving escaped \( \) */
+export const naiEmphasis = (s:string) => s
+    .replaceAll('\\(', "♧")
+    .replaceAll('\\)', "♤")
+    .replaceAll('(','{')
+    .replaceAll(')','}')
+    .replaceAll('♧','(')
+    .replaceAll('♤',')')
+
+/**
+ * Whether a Lua-supplied characters value can be read as a list.
+ * An empty Lua table crosses the bridge as {} rather than [], so that counts as an empty list.
+ * A table with holes or named keys arrives as a non-empty object and is rejected,
+ * so a script mistake does not silently drop every character prompt.
+ */
+export function isNAICharacterList(value:unknown):boolean{
+    if(value === undefined || Array.isArray(value)){
+        return true
+    }
+    return typeof value === 'object' && value !== null && Object.keys(value).length === 0
 }
 
 /**
- * Split unescaped pipes, retaining empty slots. Backslashes only act as escapes
- * immediately before a pipe: \| is literal, \\| ends a slot with a backslash.
- * Other escapes (including escaped tag parentheses) pass through untouched.
+ * Builds the NAI v4/v4.5 multi-character fields from options supplied by modules via Lua.
+ * Kept out of stableDiff.ts so the shape can be asserted without pulling in the app's stores.
  */
-function splitPrompt(prompt: string): string[] {
-    const parts: string[] = []
-    let current = ''
-    for (let index = 0; index < prompt.length; index++) {
-        const char = prompt[index]
-        if (char === '\\') {
-            const start = index
-            while (prompt[index] === '\\') index++
-            const count = index - start
-            if (prompt[index] === '|') {
-                current += '\\'.repeat(Math.floor(count / 2))
-                if (count % 2 === 1) {
-                    current += '|'
-                } else {
-                    parts.push(current)
-                    current = ''
-                }
-            } else {
-                current += '\\'.repeat(count)
-                index--
-            }
-        } else if (char === '|') {
-            parts.push(current)
-            current = ''
-        } else {
-            current += char
-        }
-    }
-    parts.push(current)
-    // With no separator, preserve whitespace in existing single-prompt calls.
-    return parts.length === 1 ? parts : parts.map(part => part.trim())
-}
-
-function characterCaption(prompt: string): NAICharacterCaption {
-    // Coordinates are placeholders only; the request keeps use_coords=false.
-    return { char_caption: prompt, centers: [{ x: 0.5, y: 0.5 }] }
-}
-
-/** Turn base | character... into aligned positive/negative captions. */
-export function buildNAICharacterPrompts(model: string, positive: string, negative: string): {
-    positive: NAICaption
-    negative: NAICaption
-} {
-    const limit = Object.hasOwn(CHARACTER_LIMITS, model) ? CHARACTER_LIMITS[model] : undefined
-    if (limit === undefined) {
-        return {
-            positive: { base_caption: positive, char_captions: [] },
-            negative: { base_caption: negative, char_captions: [] },
-        }
-    }
-
-    const [basePositive, ...characters] = splitPrompt(positive)
-    const [baseNegative, ...negatives] = splitPrompt(negative)
-    if (characters.length > limit) {
-        throw new Error(`NovelAI ${model}: 최대 ${limit}개의 캐릭터 프롬프트를 지원합니다. 현재 ${characters.length}개입니다.`)
-    }
-    const emptyIndex = characters.findIndex(prompt => prompt === '')
-    if (emptyIndex !== -1) {
-        throw new Error(`NovelAI: ${emptyIndex + 1}번째 캐릭터의 긍정 프롬프트가 비어 있습니다. 불필요한 | 구분자를 제거하세요.`)
-    }
-    if (negatives.length > characters.length) {
-        throw new Error(`NovelAI: 캐릭터 부정 프롬프트가 ${negatives.length}개로 긍정 프롬프트 ${characters.length}개보다 많습니다. | 구분자와 순서를 확인하세요.`)
-    }
+export function buildNAICharacterPrompts(naiOptions?:NAIImageGenOptions){
+    // Anything that is not an array, such as an empty Lua table arriving as {}, means no characters
+    const naiCharacters = Array.isArray(naiOptions?.characters) ? naiOptions.characters : []
+    const charCenter = (c:NAICharacterPrompt) => ({
+        x: naiPosition(c?.x),
+        y: naiPosition(c?.y)
+    })
+    // (0, 0) is NAI's "auto" center, so coordinates only kick in once one of them is placed.
+    // Only an actual boolean overrides that, so a wrong-typed option falls back to auto-detection.
+    const useCoords = typeof naiOptions?.use_coords === 'boolean'
+        ? naiOptions.use_coords
+        : naiCharacters.some(c => charCenter(c).x !== NAI_POSITION_MIN || charCenter(c).y !== NAI_POSITION_MIN)
 
     return {
-        positive: {
-            base_caption: basePositive,
-            char_captions: characters.map(characterCaption),
-        },
-        negative: {
-            base_caption: baseNegative,
-            char_captions: characters.map((_, index) => characterCaption(negatives[index] ?? '')),
-        },
+        useCoords,
+        posCharCaptions: naiCharacters.map((c) => ({
+            char_caption: naiEmphasis(c?.prompt ?? ''),
+            centers: [charCenter(c)]
+        })),
+        negCharCaptions: naiCharacters.map((c) => ({
+            char_caption: c?.negative ?? '',
+            centers: [charCenter(c)]
+        })),
+        // The web client and novelai-python both send characterPrompts alongside v4_prompt.
+        // Left undefined without characters so the request stays identical to a plain generation.
+        characterPrompts: naiCharacters.length > 0 ? naiCharacters.map((c) => ({
+            prompt: naiEmphasis(c?.prompt ?? ''),
+            uc: c?.negative ?? '',
+            center: charCenter(c),
+            enabled: true
+        })) : undefined,
     }
 }

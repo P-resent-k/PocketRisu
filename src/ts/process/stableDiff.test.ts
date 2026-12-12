@@ -124,6 +124,34 @@ describe('NovelAI request-local parameters', () => {
     expect(db).toEqual(snapshot)
   })
 
+  test('uses explicit V4 coordinates and the request model without splitting the base prompt', async () => {
+    await generateAIImage('scene | detail', {} as never, 'blur', 'inlay', {
+      nai: { model: 'nai-diffusion-4-5-full', seed: 0 },
+      characters: [{ prompt: '(smile)', negative: 'frown', x: 0.3, y: 0.7 }],
+    })
+    expect(requestParameters()).toMatchObject({
+      seed: 0, use_coords: true,
+      characterPrompts: [{ prompt: '{smile}', uc: 'frown', center: { x: 0.3, y: 0.7 } }],
+      v4_prompt: { use_coords: true, caption: {
+        base_caption: 'scene | detail', char_captions: [{ char_caption: '{smile}' }],
+      } },
+      v4_negative_prompt: { caption: { char_captions: [{ char_caption: 'frown' }] } },
+    })
+  })
+
+  test('keeps pipe captions for an empty list or an effective V5 model', async () => {
+    db.NAIImgModel = 'nai-diffusion-4-full'
+    await generateAIImage('scene | A', {} as never, '', 'inlay', { characters: [] })
+    await generateAIImage('scene | A', {} as never, '', 'inlay', {
+      nai: { model: 'nai-diffusion-5-full' }, characters: [{ prompt: 'B', x: 0.4 }],
+    })
+    for (const i of [0, 1]) {
+      expect(requestParameters(i).use_coords).toBe(false)
+      expect(requestParameters(i).characterPrompts).toBeUndefined()
+      expect(requestParameters(i).v4_prompt.caption.char_captions[0].char_caption).toBe('A')
+    }
+  })
+
   test('enforces the overridden model character limit before sending', async () => {
     const result = await generateAIImage('scene' + ' | character'.repeat(7), {} as never, '', 'inlay', {
       nai: { model: 'nai-diffusion-4-5-full' },
