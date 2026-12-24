@@ -760,6 +760,7 @@ export const languageEnglish = {
     CharVersion: "Character Version",
     Speech: "Speech",
     useExperimental: "Able Experimental Features",
+    rapidCbs: "Enable RapidCBS acceleration",
     showMemoryLimit: "Show Memory Limit",
     showFirstMessagePages: "Show First Message Pages",
     roundIcons: "Round Icons",

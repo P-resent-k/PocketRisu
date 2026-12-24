@@ -112,6 +112,7 @@ export const helpZhHant = {
         "disableMobileDragDrop": "停用行動裝置上的對話拖放排序。若捲動畫面時常不小心拖動項目，可啟用此選項",
         "disableToggleBinding": "停用將開關值固定綁定至個別對話的功能。停用後會隱藏綁定／儲存／預設集按鈕，切換對話時也不會還原先前綁定的值",
         "useExperimental": "啟用後會顯示部分實驗性功能",
+        "rapidCbs": "在瀏覽器中以相容模式處理較長或複雜的 CBS。若模組或狀態列顯示異常，請關閉此選項。隱藏實驗性功能不會關閉此設定。",
         "forceProxyAsOpenAI": "啟用後，使用反向代理時會強制採用 OpenAI 格式",
         "forcePlainFetch": "啟用後會使用瀏覽器 Fetch API，而非原生 HTTP 請求；這可能造成 CORS 錯誤",
         "autoFillRequestURL": "啟用後會依目前模型自動填入對應的請求 URL",

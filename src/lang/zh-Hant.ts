@@ -747,6 +747,7 @@ export const languageChineseTraditional = {
     "CharVersion": "角色版本",
     "Speech": "語音",
     "useExperimental": "啟用實驗性功能",
+    "rapidCbs": "啟用 RapidCBS 加速",
     "showMemoryLimit": "顯示記憶上限",
     "showFirstMessagePages": "顯示開局訊息分頁",
     "roundIcons": "圓形圖示",

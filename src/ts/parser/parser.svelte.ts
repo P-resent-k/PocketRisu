@@ -4,6 +4,7 @@ import { appVer, getCurrentCharacter, getDatabase, type Database, type character
 import { DBState, selIdState } from '../stores.svelte';
 import { aiWatermarkingLawApplies, getFileSrc, prefetchAssetManifests, resolvePrioritizedAssetManifestNames } from '../globalApi.svelte';
 import { hydrateAssetListsForCbs } from './assetListHydration';
+import { tryRapidCbs } from './rapidcbs/adapter';
 import { isNodeServer } from "src/ts/platform"
 import { getChatVar, setChatVar, getGlobalChatVar } from './chatVar.svelte';
 import { processScriptFull } from '../process/scripts';
@@ -1903,7 +1904,7 @@ function blockEndMatcher(p1:string,type:{type:blockMatch,type2?:string,mode?:str
     }
 }
 
-export function risuChatParser(da:string, arg:{
+export type ChatParserOptions = {
     chatID?:number
     db?:Database
     chara?:string|character
@@ -1917,8 +1918,14 @@ export function risuChatParser(da:string, arg:{
     functions?:Map<string,{data:string,arg:string[]}>
     callStack?:number
     cbsConditions?:CbsConditions
-} = {}):string{
+}
+
+export function risuChatParser(da:string, arg:ChatParserOptions = {}):string{
     if (da == null) return ''
+    if (DBState.db?.rapidCbs === true && !arg.callStack) {
+        const result = tryRapidCbs(da, arg, DBState.db)
+        if (result !== undefined) return result
+    }
     const chatID = arg.chatID ?? -1
     const db = arg.db ?? DBState.db
     const aChara = arg.chara

@@ -110,6 +110,7 @@ export const helpEn = {
         disableMobileDragDrop: "Disable drag-and-drop for chat reordering on mobile devices. Enable this if you experience accidental drags while scrolling.",
         disableToggleBinding: "Disable the toggle binding feature that pins toggle values to individual chats. When disabled, the bind/save/preset buttons are hidden and previously bound values are not restored on chat switch.",
         useExperimental: "If enabled, it will show some experimental features.",
+        rapidCbs: "Process long or complex CBS in browser compatibility mode. Turn this off if modules or status panels display incorrectly. Hiding experimental settings does not turn it off.",
         forceProxyAsOpenAI: "If enabled, it will force to use OpenAI format when using reverse proxy.",
         forcePlainFetch: "If enabled, it will use the browser Fetch API instead of the native HTTP request. This can cause CORS errors.",
         autoFillRequestURL: "If enabled, it will automatically fill the request URL to match the current model.",

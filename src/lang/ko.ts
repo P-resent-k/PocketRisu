@@ -844,6 +844,7 @@ export const languageKorean = {
   CharVersion: "캐릭터 버전",
   Speech: "음성",
   useExperimental: "실험적 요소 보이기",
+  rapidCbs: "RapidCBS 가속 사용",
   showMemoryLimit: "기억 한계치 보이기",
   showFirstMessagePages: "퍼스트 메시지 페이지 보이기",
   roundIcons: "둥근 아이콘",

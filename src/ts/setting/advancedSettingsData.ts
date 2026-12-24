@@ -164,6 +164,10 @@ export const advancedDevToolItems: SettingItem[] = [
 
 /** Developer & experimental tab — Experimental section (flask-marked items; most show only with "show experimental") */
 export const advancedExperimentalItems: SettingItem[] = [
+    {
+        id: 'adv.exp.rapidCbs', type: 'check', labelKey: 'rapidCbs', bindKey: 'rapidCbs',
+        condition: (ctx) => ctx.db.useExperimental, helpKey: 'rapidCbs', showExperimental: true, classes: 'mt-4'
+    },
     { id: 'adv.claudeBatch', type: 'check', labelKey: 'claudeBatching', bindKey: 'claudeBatching', helpKey: 'claudeBatching', showExperimental: true, classes: 'mt-4' },
     {
         id: 'adv.exp.googleToken', type: 'check', labelKey: 'googleCloudTokenization', bindKey: 'googleClaudeTokenizing',

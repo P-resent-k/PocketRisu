@@ -1215,6 +1215,7 @@ export interface Database{
     elevenLabKey:string
     voicevoxUrl:string
     useExperimental:boolean
+    rapidCbs?: boolean
     showMemoryLimit:boolean
     roundIcons:boolean
     useStreaming:boolean
