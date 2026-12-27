@@ -19,4 +19,11 @@ describe('claimLoadingOverlay', () => {
         expect(get(loadingOverlayStore)).toMatchObject({ active: true, text: 'backup' })
         loadingOverlayStore.set({ active: false, text: '', onCancel: null })
     })
+
+    test('chat variant tags overlay for in-place chat skeleton rendering', () => {
+        const release = claimLoadingOverlay('loading chat', null, 'chat')
+        expect(get(loadingOverlayStore)).toMatchObject({ active: true, text: 'loading chat', variant: 'chat' })
+        release()
+        expect(get(loadingOverlayStore)).toMatchObject({ active: false, variant: 'overlay' })
+    })
 })

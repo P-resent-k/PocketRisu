@@ -14,6 +14,71 @@
     <link href="https://fonts.googleapis.com/css2?family=Tilt+Prism&family=Yellowtail&display=swap" rel="stylesheet">
     <!-- <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; object-src 'none'; require-trusted-types-for 'script'; trusted-types plugin-policy;"> -->
     <title>PocketRisu</title>
+    <style>
+      #preloading {
+        position: fixed; inset: 0; z-index: 50; display: flex;
+        background: var(--risu-theme-darkbg, #18181b);
+        color: var(--risu-theme-textcolor, #f4f4f5);
+        font-family: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+        padding-top: env(safe-area-inset-top, 0px);
+        overflow: hidden;
+      }
+      #preloading .ps-nav {
+        display: none; width: 272px; flex-shrink: 0; flex-direction: column; gap: 10px;
+        padding: 14px 12px; border-right: 1px solid color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 9%, transparent);
+        background: var(--risu-theme-darkbg, #18181b);
+      }
+      #preloading .ps-main {
+        flex: 1; min-width: 0; display: flex; flex-direction: column;
+        background: var(--risu-theme-bgcolor, #202024);
+      }
+      #preloading .ps-top {
+        height: 48px; flex-shrink: 0; display: flex; align-items: center; padding: 0 16px;
+        border-bottom: 1px solid color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 9%, transparent);
+      }
+      #preloading .ps-page {
+        width: 100%; max-width: 860px; margin: 0 auto; padding: 20px 16px;
+        display: flex; flex-direction: column; gap: 22px; flex: 1; overflow: hidden;
+      }
+      #preloading .ps-card {
+        display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 8px;
+        background: color-mix(in srgb, var(--risu-theme-bgcolor, #202024) 92%, var(--risu-theme-textcolor, #f4f4f5));
+      }
+      #preloading .ps-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+      #preloading .ps-row { display: flex; align-items: center; gap: 10px; }
+      #preloading .ps-col { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+      #preloading .ps-tabbar {
+        display: flex; height: calc(56px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px); flex-shrink: 0;
+        background: var(--risu-theme-darkbg, #18181b);
+        border-top: 1px solid color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 9%, transparent);
+        align-items: center; justify-content: space-around;
+      }
+      #preloading .ps-b {
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 10%, transparent);
+        animation: ps-pulse 1.5s ease-in-out infinite;
+      }
+      @keyframes ps-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
+      @media (prefers-reduced-motion: reduce) { #preloading .ps-b { animation: none; opacity: 0.65; } }
+      @media (min-width: 720px) {
+        #preloading .ps-tabbar { display: none; }
+        #preloading .ps-page { padding: 24px; }
+        #preloading .ps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @media (min-width: 1024px) {
+        #preloading .ps-nav { display: flex; }
+        #preloading .ps-top { display: none; }
+      }
+    </style>
+    <script>
+      try {
+        var c = JSON.parse(localStorage.getItem('pocketrisu-boot-colors') || 'null');
+        if (c && c.bg) document.documentElement.style.setProperty('--risu-theme-bgcolor', c.bg);
+        if (c && c.dark) document.documentElement.style.setProperty('--risu-theme-darkbg', c.dark);
+        if (c && c.text) document.documentElement.style.setProperty('--risu-theme-textcolor', c.text);
+      } catch (e) {}
+    </script>
   </head>
 
   <body>
@@ -25,16 +90,42 @@
         </div>
       </noscript>
     </div>
-    <!-- Loading screen, will be removed when /src/main.ts is loaded -->
-    <div id="preloading" class="w-full h-full flex justify-center items-center text-textcolor text-xl bg-gray-900 flex-col absolute top-0 left-0 z-50">
-      <div class="flex flex-row items-center">
-          <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-textcolor" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-          </svg>
-          <span>Loading...</span>
+    <!-- Loading skeleton, replaced seamlessly when /src/main.ts mounts App -->
+    <div id="preloading" aria-busy="true" aria-label="Loading PocketRisu">
+      <div class="ps-nav">
+        <div class="ps-b" style="height:20px;width:110px;margin-bottom:8px"></div>
+        <div class="ps-b" style="height:34px;width:100%"></div>
+        <div class="ps-b" style="height:32px;width:100%"></div>
+        <div class="ps-b" style="height:32px;width:92%"></div>
+        <div class="ps-b" style="height:32px;width:85%"></div>
+        <div class="ps-b" style="height:32px;width:95%"></div>
       </div>
-      <span class="text-sm mt-2 text-textcolor2">Loading PocketRisu...</span>
+      <div class="ps-main">
+        <div class="ps-top"><div class="ps-b" style="height:18px;width:96px"></div></div>
+        <div class="ps-page">
+          <div class="ps-b" style="height:24px;width:104px"></div>
+          <div class="ps-card">
+            <div class="ps-b" style="width:56px;height:56px;border-radius:8px;flex-shrink:0"></div>
+            <div class="ps-col">
+              <div class="ps-b" style="height:18px;width:48%"></div>
+              <div class="ps-b" style="height:13px;width:34%"></div>
+              <div class="ps-b" style="height:14px;width:86%"></div>
+            </div>
+          </div>
+          <div class="ps-b" style="height:20px;width:88px"></div>
+          <div class="ps-grid">
+            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:62%"></div><div class="ps-b" style="height:12px;width:36%"></div></div></div>
+            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:54%"></div><div class="ps-b" style="height:12px;width:30%"></div></div></div>
+            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:70%"></div><div class="ps-b" style="height:12px;width:40%"></div></div></div>
+            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:58%"></div><div class="ps-b" style="height:12px;width:32%"></div></div></div>
+          </div>
+        </div>
+        <div class="ps-tabbar">
+          <div class="ps-b" style="width:44px;height:28px"></div>
+          <div class="ps-b" style="width:44px;height:28px"></div>
+          <div class="ps-b" style="width:44px;height:28px"></div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

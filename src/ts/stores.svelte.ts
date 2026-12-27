@@ -196,10 +196,12 @@ export const loadingOverlayStore = writable<{
     text: string,
     onCancel?: (() => void) | null,
     owner?: symbol,
+    variant?: 'overlay' | 'chat',
 }>({
     active: false,
     text: '',
     onCancel: null,
+    variant: 'overlay',
 })
 
 /**
@@ -207,12 +209,16 @@ export const loadingOverlayStore = writable<{
  * while that operation still owns it, so a slow earlier load finishing late
  * cannot hide the overlay of the load that replaced it.
  */
-export function claimLoadingOverlay(text: string, onCancel: (() => void) | null = null): () => void {
+export function claimLoadingOverlay(
+    text: string,
+    onCancel: (() => void) | null = null,
+    variant: 'overlay' | 'chat' = 'overlay',
+): () => void {
     const owner = Symbol('loading-overlay')
-    loadingOverlayStore.set({ active: true, text, onCancel, owner })
+    loadingOverlayStore.set({ active: true, text, onCancel, owner, variant })
     return () => {
         if (get(loadingOverlayStore).owner === owner) {
-            loadingOverlayStore.set({ active: false, text: '', onCancel: null })
+            loadingOverlayStore.set({ active: false, text: '', onCancel: null, variant: 'overlay' })
         }
     }
 }

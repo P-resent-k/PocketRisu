@@ -3569,7 +3569,7 @@ export function changeChatTo(IdOrIndex: string | number) {
                 cancelled = true
                 chatDeselected.set(true)
                 releaseOverlay()
-            })
+            }, 'chat')
             void ensureChatHydrated(char.chats, capturedIndex, char.chaId).then((hydrated) => {
                 if(cancelled) return
                 if(hydrated && char.chatPage === capturedIndex) loadTogglesFromChat(hydrated)

@@ -831,7 +831,7 @@ export function changeChar(index: number, arg:{
                     cancelled = true
                     chatDeselected.set(true)
                     releaseOverlay()
-                })
+                }, 'chat')
                 void ensureChatHydrated(char.chats, char.chatPage, char.chaId).then((hydrated) => {
                     if(cancelled) return
                     const currentChar = getDatabase().characters[capturedIndex]

@@ -44,6 +44,7 @@ import { isMobile } from 'src/ts/platform'
     import { loadChatDraft, scheduleSaveChatDraft, flushChatDraft, removeChatDraft } from 'src/ts/storage/chatDraft';
 
     import Chats from './Chats.svelte';
+    import ChatLoadingSkeleton from './ChatLoadingSkeleton.svelte';
     import Button from '../UI/GUI/Button.svelte';
     import PluginDefinedIcon from '../Others/PluginDefinedIcon.svelte';
 
@@ -1494,9 +1495,7 @@ import { isMobile } from 'src/ts/platform'
                         </Button>
                     </div>
                 {:else}
-                    <div class="w-full flex justify-center text-textcolor2 italic mb-12">
-                        {language.loadingChatData}
-                    </div>
+                    <ChatLoadingSkeleton />
                 {/if}
             {:else}
 
