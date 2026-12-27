@@ -1,0 +1,108 @@
+<resources>
+    <string name="app_name">RisuFold Rev2</string>
+    <string name="app_tagline">Fold-Ready PocketRisu Companion</string>
+    <string name="target_url">https://risu.example.com</string>
+
+    <!-- Fold & Rail Controls -->
+    <string name="rail_toggle_expand">사이드 툴바 펼치기</string>
+    <string name="rail_toggle_collapse">사이드 툴바 접기</string>
+    <string name="cover_menu_open">퀵 메뉴 열기</string>
+    <string name="action_back">뒤로가기</string>
+    <string name="action_forward">앞으로가기</string>
+    <string name="action_reload">새로고침</string>
+    <string name="action_home">홈으로 이동</string>
+    <string name="action_settings">설정</string>
+    <string name="action_close">닫기</string>
+    <string name="action_swap_handle_side">핸들 좌우 위치 전환</string>
+    <string name="setting_handle_side_title">툴바 핸들 위치</string>
+    <string name="setting_handle_left">좌측 엣지</string>
+    <string name="setting_handle_right">우측 엣지</string>
+
+    <!-- Fold Modes -->
+    <string name="mode_unfolded_4_3">Fold 4:3 펼침</string>
+    <string name="mode_cover_16_10">Cover 16:10 접힘</string>
+
+    <!-- Connection & Now Bar Status -->
+    <string name="status_connected">연결 유지 중</string>
+    <string name="status_generating">AI 응답 생성 중</string>
+    <string name="status_reply_arrived">새 응답 도착</string>
+    <string name="status_standby">백그라운드 대기 꺼짐</string>
+    <string name="status_offline">네트워크 연결 끊김</string>
+
+    <!-- Now Bar Chips (<= 7 chars for status bar chip compliance) -->
+    <string name="chip_connected">연결됨</string>
+    <string name="chip_generating">응답 중</string>
+    <string name="chip_reply_arrived">완료</string>
+
+    <!-- 5-Stage Generation Pipeline Labels -->
+    <string name="stage_before_request">전처리</string>
+    <string name="stage_request_started">요청</string>
+    <string name="stage_thinking">사고</string>
+    <string name="stage_responding">응답</string>
+    <string name="stage_aux_models">보조</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_live_name">Now Bar 실시간 연결 상태</string>
+    <string name="notif_channel_live_desc">백그라운드 응답 유지 및 Now Bar 라이브 업데이트 상태 표시</string>
+    <string name="notif_channel_reply_name">새 채팅 응답 알림</string>
+    <string name="notif_channel_reply_desc">백그라운드에서 새 AI 응답이 도착했을 때 알림</string>
+    <string name="notif_live_title_connected">RisuFold 연결 유지 중</string>
+    <string name="notif_live_text_connected">화면 전환 중에도 채팅 세션을 유지하고 있습니다</string>
+    <string name="notif_live_title_generating">RisuAI 응답 생성 중</string>
+    <string name="notif_live_text_generating">응답이 완료되면 알림으로 알려드립니다</string>
+    <string name="notif_live_title_arrived">새 응답이 도착했습니다</string>
+    <string name="notif_action_open">채팅 열기</string>
+    <string name="notif_action_stop">유지 종료</string>
+    <string name="notif_default_reply_preview">탭하여 생성된 대화를 확인하세요.</string>
+
+    <!-- Server Profiles -->
+    <string name="section_server_profiles">서버 프로필</string>
+    <string name="server_add_title">새 서버 추가</string>
+    <string name="server_name_hint">프로필 이름 (예: 메인 서버)</string>
+    <string name="server_url_hint">https://example.com</string>
+    <string name="server_add_action">추가 및 연결</string>
+    <string name="server_https_hint">원격 서버는 HTTPS만 허용됩니다. 디버그 빌드에서는 localhost·127.0.0.1 HTTP를 사용할 수 있습니다.</string>
+
+    <!-- Settings & Permissions -->
+    <string name="section_background_nowbar">백그라운드 &amp; Now Bar</string>
+    <string name="setting_keep_alive_title">백그라운드 응답 유지</string>
+    <string name="setting_keep_alive_desc">앱 전환·화면 꺼짐 시에도 웹뷰 연결과 응답 생성을 유지합니다</string>
+    <string name="setting_now_bar_title">Now Bar 라이브 업데이트</string>
+    <string name="setting_now_bar_desc">One UI Now Bar 및 상단 상태 칩에 연결·응답 상태를 표시합니다</string>
+    <string name="setting_now_bar_avatar_title">Now Bar 캐릭터 초상화</string>
+    <string name="setting_now_bar_avatar_desc">진행·완료 알림에 대화 중인 캐릭터 초상화를 함께 표시합니다</string>
+    <string name="setting_reply_alert_title">새 응답 도착 알림</string>
+    <string name="setting_reply_alert_desc">백그라운드 중 응답 완료 시 헤드업 채팅 알림을 띄웁니다</string>
+    <string name="setting_desktop_ua_title">데스크톱 화면 모드</string>
+    <string name="setting_desktop_ua_desc">4:3 대화면에서 데스크톱 레이아웃을 우선 표시합니다</string>
+    <string name="setting_text_zoom_title">웹 글자 크기</string>
+    <string name="setting_battery_title">배터리 최적화 제외</string>
+    <string name="setting_battery_exempt">제한 없음 적용됨</string>
+    <string name="setting_battery_restricted">제한됨 · 탭하여 허용</string>
+    <string name="nowbar_permission_ready">Now Bar 승격 규격 준비됨</string>
+    <string name="nowbar_permission_needed">실시간 알림 허용 필요</string>
+    <string name="nowbar_permission_open_settings">실시간 알림 설정</string>
+    <string name="nowbar_open_dev_options">개발자 옵션 열기</string>
+    <string name="nowbar_oneui9_guide_title">One UI 9 (Android 17) Now Bar 안내</string>
+    <string name="nowbar_oneui9_guide_body">일반 서드파티 앱은 개발자 옵션에서 \'모든 앱에 실시간 알림 허용(Live notifications for all apps)\'을 켜야 잠금화면 Now Bar 카드에 표시됩니다. 상태바 칩은 삼성 SystemUI 정책에 따라 별도 제한될 수 있습니다.</string>
+    <string name="nowbar_template_title">Live Updates 템플릿</string>
+    <string name="nowbar_template_progress">ProgressStyle (표준)</string>
+    <string name="nowbar_template_metric">MetricStyle (Android 17)</string>
+    <string name="diag_can_post">권한</string>
+    <string name="diag_characteristics">규격</string>
+    <string name="diag_promoted_flag">실제 승격</string>
+    <string name="notif_permission_needed">알림 권한 허용 필요</string>
+    <string name="notif_permission_grant">권한 허용</string>
+    <string name="recent_alerts_title">최근 수신 알림</string>
+    <string name="recent_alerts_empty">백그라운드에서 도착한 응답이 여기에 기록됩니다</string>
+    <string name="clear_alerts">기록 비우기</string>
+    <string name="test_nowbar_alert">Now Bar 알림 테스트</string>
+    <string name="reset_cache_and_prefs">앱 캐시 · 설정 초기화</string>
+    <string name="reset_confirm_title">설정을 초기화할까요?</string>
+    <string name="reset_confirm_message">저장된 서버 프로필 %1$d개와 앱 설정, 웹 캐시가 삭제되고 기본 서버로 돌아갑니다. 서버에 저장된 대화는 지워지지 않습니다.</string>
+    <string name="reset_confirm_action">초기화</string>
+    <string name="reset_confirm_cancel">취소</string>
+    <string name="error_load_title">서버에 연결할 수 없습니다</string>
+    <string name="error_load_retry">다시 시도</string>
+    <string name="toast_back_to_exit">한 번 더 누르면 RisuFold Rev2를 종료합니다</string>
+</resources>

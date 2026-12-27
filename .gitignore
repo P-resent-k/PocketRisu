@@ -58,3 +58,13 @@ dist.zip
 # Due to Cargo.lock makes the project build fail, we ignore it
 Cargo.lock
 test/fixtures/
+
+# Mobile Android native shell (RisuFold Rev2)
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/android/.kotlin/
+*.apk
+*.keystore
+*.jks
