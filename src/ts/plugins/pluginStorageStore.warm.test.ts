@@ -149,11 +149,38 @@ describe('pluginStorageStore small-key warm-up', () => {
             await store.removeItem('absent-room')
             expect(calls.filter((c) => c.startsWith('remove:'))).toHaveLength(0)
 
-            // Writing the key clears negative cache.
-            await store.setItem('absent-room', { ok: true })
-            expect(await store.getItem('absent-room')).toEqual({ ok: true })
+        // Writing the key clears negative cache.
+        await store.setItem('absent-room', { ok: true })
+        expect(await store.getItem('absent-room')).toEqual({ ok: true })
         } finally {
             nowSpy.mockRestore()
         }
+    })
+
+    test('deferWarm skips batch during init and warms smallest keys first when triggered later', async () => {
+        // Seed 405 small keys: 5 larger (~8 KiB) inserted first, followed by 400 tiny keys.
+        for (let i = 0; i < 5; i++) {
+            seed(`medium-${i}`, 'm'.repeat(8 * 1024))
+        }
+        for (let i = 0; i < 400; i++) {
+            seed(`tiny-${i}`, { i })
+        }
+
+        await store.init({ deferWarm: true })
+        expect(calls.filter((c) => c.startsWith('batch:'))).toHaveLength(0)
+
+        await store.warmSmallKeys()
+        expect(calls.filter((c) => c.startsWith('batch:'))).toEqual(['batch:400'])
+
+        // All 400 tiny keys should now hit memory with 0 extra getItem calls.
+        calls.length = 0
+        expect(await store.getItem('tiny-0')).toEqual({ i: 0 })
+        expect(await store.getItem('tiny-399')).toEqual({ i: 399 })
+        expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(0)
+
+        // The 5 larger keys excluded by the 400-key cap remain lazy on-demand.
+        const med = await store.getItem('medium-0')
+        expect(med.length).toBe(8 * 1024)
+        expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(1)
     })
 })

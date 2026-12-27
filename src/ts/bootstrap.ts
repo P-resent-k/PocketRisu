@@ -9,6 +9,8 @@ import { fetchPublicStats } from "./publicStats";
 import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking } from "./stores.svelte";
 import { recordDbTransferSize } from "./transferSize";
 import { loadPlugins } from "./plugins/plugins.svelte";
+import * as pluginStorageStore from "./plugins/pluginStorageStore";
+import { warmLocalPluginStorage } from "./plugins/pluginSafeClass";
 import { alertError, alertMd, waitAlert, alertConfirm, alertInput } from "./alert";
 import { characterURLImport } from "./characterCards";
 import { defaultJailbreak, defaultMainPrompt, oldJailbreak, oldMainPrompt } from "./storage/defaultPrompts";
@@ -183,6 +185,19 @@ export async function loadData() {
             }
             await rapidCBSInit
             loadedStore.set(true)
+
+            // Run lightweight V3 plugin-storage warm-up strictly after the main
+            // UI has completed its first paint so batch JSON parsing does not
+            // compete with initial Svelte mount/render.
+            const runDeferredPluginWarm = () => {
+                void pluginStorageStore.warmSmallKeys()
+                void warmLocalPluginStorage()
+            }
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => setTimeout(runDeferredPluginWarm, 0))
+            } else {
+                setTimeout(runDeferredPluginWarm, 0)
+            }
 
             selectedCharID.set(-1)
 

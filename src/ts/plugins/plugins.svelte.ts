@@ -12,7 +12,6 @@ import { SafeDocument, SafeIdbFactory, SafeLocalStorage } from "./pluginSafeClas
 import { loadV3Plugins, reloadV3Plugin } from "./apiV3/v3.svelte";
 import { pluginCodeTranspiler } from "./apiV3/transpiler";
 import * as pluginStorageStore from "./pluginStorageStore";
-import { warmLocalPluginStorage } from "./pluginSafeClass";
 import { PLUGIN_CUSTOM_STORAGE_KEY, applyPluginDbKey, installApprovedPlugins, pluginCustomStorageProxy } from "./pluginDbProxy";
 import { hydratePluginCharacterSnapshotSync, restorePluginCharacterManifest, restorePluginDbKey } from './pluginCharacterSnapshot';
 
@@ -497,9 +496,10 @@ export async function loadPlugins() {
     // forces a full preload into the store's cache.
     let storageReady = true
     try {
-        await pluginStorageStore.init()
+        // Defer lightweight warm-up until bootstrap finishes first paint
+        // (loadedStore = true) so batch JSON parsing doesn't delay initial UI render.
+        await pluginStorageStore.init({ deferWarm: true })
         if (pluginV2.length > 0) await pluginStorageStore.preloadAll()
-        if (pluginV3.length > 0) void warmLocalPluginStorage()
     } catch (e) {
         storageReady = false
         console.error('[pluginStorage] init failed', e)

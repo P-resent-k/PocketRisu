@@ -30,9 +30,10 @@ const KV_PREFIX = "plugin-storage/";
 const DEFAULT_CACHE_CAP = 64 * 1024 * 1024;
 // Keep boot warm-up strictly limited to lightweight config/index keys so boot
 // does not pull megabytes of inactive room shards or compete with first paint.
+// Up to 400 tiny keys sorted smallest-first fit easily inside 1.5 MiB.
 const WARM_MAX_KEY_BYTES = 16 * 1024;
 const WARM_MAX_TOTAL_BYTES = 1536 * 1024;
-const WARM_MAX_KEYS = 200;
+const WARM_MAX_KEYS = 400;
 const SYNC_WRITE_ATTEMPTS = 3;
 const SYNC_WRITE_BACKOFF_MS = 500;
 const INDEX_STALE_MS = 30_000;
@@ -196,7 +197,7 @@ function cacheGet(key: string): CacheEntry | undefined {
     return entry;
 }
 
-async function fetchIndex() {
+async function fetchIndex(deferWarm = false) {
     await forageStorage.Init();
     const res = await forageStorage.getPluginStorageIndex();
     const next = new Map<string, number>();
@@ -212,27 +213,34 @@ async function fetchIndex() {
     }
     index = next;
     indexFetchedAt = Date.now();
-    maybeWarmSmallKeys();
+    if (!deferWarm) {
+        maybeWarmSmallKeys();
+    }
 }
 
-// Non-blocking boot warm-up for small plugin-storage keys (<= 256 KiB each,
-// <= 4 MiB total). Eliminates 90+ sequential /api/read round-trips when V3
-// plugins boot while keeping large blobs strictly on-demand (preserving mobile
-// memory limits).
-function maybeWarmSmallKeys() {
-    if (preloaded || warmPromise) return;
-    if (typeof (forageStorage as any)?.getItemsBatch !== "function") return;
+// Non-blocking warm-up for lightweight plugin-storage keys (<= 16 KiB each,
+// <= 1.5 MiB total, up to 400 keys, sorted smallest-first so tiny config/meta
+// keys are never crowded out by larger shards).
+function maybeWarmSmallKeys(): Promise<void> {
+    if (preloaded) return Promise.resolve();
+    if (warmPromise) return warmPromise;
+    if (typeof (forageStorage as any)?.getItemsBatch !== "function") return Promise.resolve();
+    const eligible: Array<{ key: string; size: number }> = [];
+    for (const [k, size] of index) {
+        if (size <= 0 || size > WARM_MAX_KEY_BYTES) continue;
+        if (cache.has(k) || tombstones.has(k) || unparseable.has(k) || pendingOp(k)) continue;
+        eligible.push({ key: k, size });
+    }
+    eligible.sort((a, b) => a.size - b.size);
     const candidates: Array<{ key: string; kvKey: string }> = [];
     let budget = 0;
-    for (const [k, size] of index) {
+    for (const item of eligible) {
         if (candidates.length >= WARM_MAX_KEYS) break;
-        if (size <= 0 || size > WARM_MAX_KEY_BYTES) continue;
-        if (budget + size > WARM_MAX_TOTAL_BYTES) continue;
-        if (cache.has(k) || tombstones.has(k) || unparseable.has(k) || pendingOp(k)) continue;
-        candidates.push({ key: k, kvKey: kvKeyFor(k) });
-        budget += size;
+        if (budget + item.size > WARM_MAX_TOTAL_BYTES) continue;
+        candidates.push({ key: item.key, kvKey: kvKeyFor(item.key) });
+        budget += item.size;
     }
-    if (candidates.length < 2) return;
+    if (candidates.length < 2) return Promise.resolve();
     const trackedKeys = new Set(candidates.map((c) => c.key));
     warmKeysInFlight = trackedKeys;
     warmPromise = (forageStorage as any).getItemsBatch(
@@ -262,13 +270,19 @@ function maybeWarmSmallKeys() {
             if (warmKeysInFlight === trackedKeys) warmKeysInFlight = new Set();
             warmPromise = null;
         });
+    return warmPromise;
+}
+
+/** Triggers lightweight small-key warm-up (intended to run after first paint). */
+export function warmSmallKeys(): Promise<void> {
+    return maybeWarmSmallKeys();
 }
 
 // Fetch the index once. Safe to call repeatedly; a failed fetch is retried on
 // the next call so a transient boot error doesn't disable plugin storage.
-export function init(): Promise<void> {
+export function init(options?: { deferWarm?: boolean }): Promise<void> {
     if (!initPromise) {
-        initPromise = fetchIndex().catch((e) => {
+        initPromise = fetchIndex(options?.deferWarm === true).catch((e) => {
             initPromise = null;
             throw e;
         });
