@@ -30,7 +30,7 @@
                 class="nu-btn nu-btn-icon"
                 title={t.toggleSidebar}
                 aria-label={t.toggleSidebar}
-                aria-expanded={true}
+                data-nu-nav-toggle
                 onclick={() => setNavCollapsed(true)}
             >
                 <PanelLeftCloseIcon size={18} />

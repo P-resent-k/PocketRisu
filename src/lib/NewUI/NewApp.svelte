@@ -203,7 +203,6 @@
                                 class="nu-btn nu-btn-icon"
                                 title={t.toggleSidebar}
                                 aria-label={t.toggleSidebar}
-                                aria-expanded={false}
                                 data-nu-nav-toggle
                                 onclick={toggleNavCollapsed}
                             >

@@ -135,14 +135,12 @@
                     >
                         <PanelLeftIcon size={18} />
                     </button>
-                {:else}
+                {:else if nuState.navCollapsed}
                     <button
                         type="button"
                         class="nu-btn nu-btn-icon"
                         title={t.toggleSidebar}
                         aria-label={t.toggleSidebar}
-                        aria-pressed={!nuState.navCollapsed}
-                        aria-expanded={!nuState.navCollapsed}
                         data-nu-nav-toggle
                         onclick={toggleNavCollapsed}
                     >
