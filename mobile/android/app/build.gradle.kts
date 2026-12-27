@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Release signing lives outside the repository. Point RISUFOLD_SIGNING_PROPERTIES
+// at a file with storeFile, storePassword, keyAlias and keyPassword. Without it,
+// assembleRelease still builds but leaves the APK unsigned.
+val releaseSigning: Properties? = providers.environmentVariable("RISUFOLD_SIGNING_PROPERTIES").orNull
+    ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
 android {
     namespace = "app.pocketrisu.fold"
@@ -11,15 +19,28 @@ android {
         applicationId = "app.pocketrisu.fold"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        releaseSigning?.let { props ->
+            create("release") {
+                storeFile = file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
