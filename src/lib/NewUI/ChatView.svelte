@@ -8,7 +8,7 @@
     import Avatar from './Avatar.svelte'
     import ChatInspector from './ChatInspector.svelte'
     import ModelPopup from './ModelPopup.svelte'
-    import { nuState, syncLayer, writePref, type InspectorTab } from './nav.svelte'
+    import { nuState, syncLayer, toggleNavCollapsed, writePref, type InspectorTab } from './nav.svelte'
     import { activeChatModelName, chatPersonaName, chatPromptName } from './data.svelte'
     import { getNewUiLabels } from './i18n'
 
@@ -128,10 +128,23 @@
                     <button
                         type="button"
                         class="nu-btn nu-btn-icon"
-                        title={t.characters}
-                        aria-label={t.characters}
+                        title={t.toggleSidebar}
+                        aria-label={t.toggleSidebar}
                         aria-expanded={nuState.navOpen}
                         onclick={() => (nuState.navOpen = !nuState.navOpen)}
+                    >
+                        <PanelLeftIcon size={18} />
+                    </button>
+                {:else}
+                    <button
+                        type="button"
+                        class="nu-btn nu-btn-icon"
+                        title={t.toggleSidebar}
+                        aria-label={t.toggleSidebar}
+                        aria-pressed={!nuState.navCollapsed}
+                        aria-expanded={!nuState.navCollapsed}
+                        data-nu-nav-toggle
+                        onclick={toggleNavCollapsed}
                     >
                         <PanelLeftIcon size={18} />
                     </button>

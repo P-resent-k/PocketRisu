@@ -42,10 +42,21 @@ export const nuState = $state({
     inspectorRequest: 0,
     /** Character list drawer on narrow viewports (720-1023px). */
     navOpen: false,
+    /** Wide viewports (>= 1024px): collapse/hide the docked left navigator. Remembered per device. */
+    navCollapsed: readPref('navCollapsed', 'open') === 'collapsed',
     /** True when settings opened directly onto a subpage (e.g. Persona/Modules/Plugins shortcut)
      *  rather than via the Settings category menu, so Back closes settings immediately. */
     settingsDirectEntry: false,
 })
+
+export function setNavCollapsed(collapsed: boolean) {
+    nuState.navCollapsed = collapsed
+    writePref('navCollapsed', collapsed ? 'collapsed' : 'open')
+}
+
+export function toggleNavCollapsed() {
+    setNavCollapsed(!nuState.navCollapsed)
+}
 
 // ─── Back-navigation layer stack ───────────────────────────────────────────
 // Each open shell layer owns a history entry so browser back gestures and the

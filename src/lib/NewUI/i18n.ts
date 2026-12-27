@@ -14,6 +14,7 @@ export interface NewUiLabels {
     backToList: string
     closePanel: string
     openPanel: string
+    toggleSidebar: string
     continueTitle: string
     continueChat: string
     recent: string
@@ -69,6 +70,7 @@ const KO: NewUiLabels = {
     backToList: '목록으로',
     closePanel: '패널 닫기',
     openPanel: '채팅 패널',
+    toggleSidebar: '좌측 패널 열기/닫기',
     continueTitle: '이어 쓰기',
     continueChat: '대화 이어가기',
     recent: '최근 대화',
@@ -124,6 +126,7 @@ const EN: NewUiLabels = {
     backToList: 'Back to list',
     closePanel: 'Close panel',
     openPanel: 'Chat panel',
+    toggleSidebar: 'Toggle left panel',
     continueTitle: 'Continue',
     continueChat: 'Continue chat',
     recent: 'Recent',

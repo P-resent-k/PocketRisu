@@ -4,7 +4,7 @@
     import { makeAgoText } from 'src/ts/util'
     import Avatar from './Avatar.svelte'
     import { recentCharacters } from './data.svelte'
-    import { nuState } from './nav.svelte'
+    import { nuState, setNavCollapsed } from './nav.svelte'
     import { getNewUiLabels } from './i18n'
 
     interface Props {
@@ -69,6 +69,7 @@
                             onclick={() => {
                                 nuState.mobileTab = 'characters'
                                 nuState.navOpen = true
+                                setNavCollapsed(false)
                             }}
                         >
                             {t.pickCharacter}

@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     closeTopLayerFromShell,
     hasOpenShellLayers,
+    nuState,
     parseInspectorTab,
+    setNavCollapsed,
     startBackHandling,
     stopBackHandling,
     syncLayer,
+    toggleNavCollapsed,
 } from './nav.svelte'
 
 describe('NewUI nav layer stack & Android back integration', () => {
@@ -109,5 +112,16 @@ describe('NewUI nav layer stack & Android back integration', () => {
         expect(closeTopLayerFromShell()).toBe(true)
         vi.advanceTimersByTime(300)
         expect(events).toEqual(['close:settingsSubpage', 'close:settings'])
+    })
+
+    it('persists wide-mode left panel collapse state via localStorage', () => {
+        setNavCollapsed(false)
+        expect(nuState.navCollapsed).toBe(false)
+        toggleNavCollapsed()
+        expect(nuState.navCollapsed).toBe(true)
+        expect(localStorage.getItem('pocketrisu-newui-navCollapsed')).toBe('collapsed')
+        toggleNavCollapsed()
+        expect(nuState.navCollapsed).toBe(false)
+        expect(localStorage.getItem('pocketrisu-newui-navCollapsed')).toBe('open')
     })
 })

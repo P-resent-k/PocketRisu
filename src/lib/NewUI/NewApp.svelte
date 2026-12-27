@@ -30,7 +30,7 @@
     import CharacterList from './CharacterList.svelte'
     import PluginButtons from './PluginButtons.svelte'
     import SettingsShortcuts from './SettingsShortcuts.svelte'
-    import { closeTopLayerFromShell, nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
+    import { closeTopLayerFromShell, nuState, startBackHandling, stopBackHandling, syncLayer, toggleNavCollapsed } from './nav.svelte'
     import { getNewUiLabels } from './i18n'
 
     const t = $derived(getNewUiLabels())
@@ -141,6 +141,28 @@
     function onKeydown(e: KeyboardEvent) {
         if (e.key === 'Escape' && nuState.navOpen) {
             nuState.navOpen = false
+            return
+        }
+        // Ctrl+B / Cmd+B toggles the docked left panel on wide viewports (when not typing).
+        if (
+            layout === 'wide' &&
+            (e.ctrlKey || e.metaKey) &&
+            !e.altKey &&
+            !e.shiftKey &&
+            !e.isComposing &&
+            e.key.toLowerCase() === 'b'
+        ) {
+            const active = document.activeElement as HTMLElement | null
+            const isEditable =
+                !!active &&
+                (active.tagName === 'INPUT' ||
+                    active.tagName === 'TEXTAREA' ||
+                    active.tagName === 'SELECT' ||
+                    active.isContentEditable)
+            if (!isEditable) {
+                e.preventDefault()
+                toggleNavCollapsed()
+            }
         }
     }
 </script>
@@ -149,7 +171,7 @@
 
 <div class="nu-root" data-layout={layout}>
     <div class="nu-shell">
-        {#if layout === 'wide'}
+        {#if layout === 'wide' && !nuState.navCollapsed}
             <Navigator />
         {:else if layout === 'narrow' && nuState.navOpen}
             <button type="button" class="nu-scrim" aria-label={t.closePanel} onclick={() => (nuState.navOpen = false)}></button>
@@ -162,16 +184,28 @@
             <ChatView {layout} {dockInspector} />
         {:else}
             <div class="nu-main">
-                {#if layout !== 'wide'}
+                {#if layout !== 'wide' || nuState.navCollapsed}
                     <header class="nu-topbar nu-chrome">
                         {#if layout === 'narrow'}
                             <button
                                 type="button"
                                 class="nu-btn nu-btn-icon"
-                                title={t.characters}
-                                aria-label={t.characters}
+                                title={t.toggleSidebar}
+                                aria-label={t.toggleSidebar}
                                 aria-expanded={nuState.navOpen}
                                 onclick={() => (nuState.navOpen = !nuState.navOpen)}
+                            >
+                                <PanelLeftIcon size={18} />
+                            </button>
+                        {:else if layout === 'wide'}
+                            <button
+                                type="button"
+                                class="nu-btn nu-btn-icon"
+                                title={t.toggleSidebar}
+                                aria-label={t.toggleSidebar}
+                                aria-expanded={false}
+                                data-nu-nav-toggle
+                                onclick={toggleNavCollapsed}
                             >
                                 <PanelLeftIcon size={18} />
                             </button>

@@ -1,10 +1,11 @@
 <script lang="ts">
-    import { HomeIcon, SettingsIcon } from '@lucide/svelte'
+    import { HomeIcon, PanelLeftCloseIcon, SettingsIcon } from '@lucide/svelte'
     import { selectedCharID, settingsOpen, SettingsMenuIndex } from 'src/ts/stores.svelte'
     import { deselectCharacter } from 'src/ts/characters'
     import CharacterList from './CharacterList.svelte'
     import PluginButtons from './PluginButtons.svelte'
     import SettingsShortcuts from './SettingsShortcuts.svelte'
+    import { setNavCollapsed } from './nav.svelte'
     import { getNewUiLabels } from './i18n'
 
     interface Props {
@@ -22,6 +23,19 @@
             <img class="nu-logo" src="/logo_32.png" alt="" aria-hidden="true" />
             PocketRisu
         </span>
+        {#if !drawer}
+            <span class="nu-spacer"></span>
+            <button
+                type="button"
+                class="nu-btn nu-btn-icon"
+                title={t.toggleSidebar}
+                aria-label={t.toggleSidebar}
+                aria-expanded={true}
+                onclick={() => setNavCollapsed(true)}
+            >
+                <PanelLeftCloseIcon size={18} />
+            </button>
+        {/if}
     </div>
     <div class="nu-list" style="padding-bottom:var(--nu-s-2)">
         <button
