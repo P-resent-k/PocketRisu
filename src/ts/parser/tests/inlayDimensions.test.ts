@@ -19,6 +19,7 @@ import { DBState } from '../../stores.svelte'
 
 type Info = Record<string, { type: 'image'; width: number; height: number }>
 let intersect: IntersectionObserverCallback[]
+let observerOptions: (IntersectionObserverInit | undefined)[]
 
 function deferred() {
     let resolve!: (v: Info) => void
@@ -55,8 +56,12 @@ beforeEach(() => {
     DBState.db.hideAllImages = false
     getInlayInfosBatch.mockReset()
     intersect = []
+    observerOptions = []
     vi.stubGlobal('IntersectionObserver', class {
-        constructor(cb: IntersectionObserverCallback) { intersect.push(cb) }
+        constructor(cb: IntersectionObserverCallback, opts?: IntersectionObserverInit) {
+            intersect.push(cb)
+            observerOptions.push(opts)
+        }
         observe() {}
         unobserve() {}
         disconnect() {}
@@ -226,5 +231,21 @@ describe('inlay dimensions on the fast path', () => {
         await vi.waitFor(() => expect(root.querySelectorAll('img')).toHaveLength(3))
         expect(getInlayInfosBatch).toHaveBeenCalledTimes(1)
         expect(getInlayInfosBatch).toHaveBeenCalledWith([id1, id2, id3])
+    })
+
+    test('binds IntersectionObserver to .default-chat-screen with upward-biased rootMargin', () => {
+        const scroller = document.createElement('div')
+        scroller.className = 'default-chat-screen'
+        const root = document.createElement('div')
+        const id = `scrollroot-${crypto.randomUUID()}`
+        root.innerHTML = parseInlayAssets(`{{inlay::${id}}}`)
+        scroller.appendChild(root)
+        document.body.appendChild(scroller)
+
+        resolveInlayPlaceholders(root)
+
+        const opts = observerOptions[observerOptions.length - 1]
+        expect(opts?.root).toBe(scroller)
+        expect(opts?.rootMargin).toBe('1600px 0px 400px 0px')
     })
 })

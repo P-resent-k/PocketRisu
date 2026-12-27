@@ -1045,6 +1045,14 @@ export function resolveInlayPlaceholders(root: HTMLElement) {
     const placeholders = Array.from(root.querySelectorAll('[data-inlay-id]')) as HTMLElement[]
     if (placeholders.length === 0) return
 
+    // Use the chat scroll container as IntersectionObserver root: when root is
+    // null (viewport), ancestor `overflow-y: auto` (.default-chat-screen) clips
+    // off-screen inlays to empty rects before rootMargin is applied, effectively
+    // turning any rootMargin into 0px. Bias top margin heavily (1600px) because
+    // chats scroll bottom-to-top (flex-col-reverse).
+    const scrollRoot = root.closest?.('.default-chat-screen') ?? null
+    let remaining = placeholders.length
+
     const observer = new IntersectionObserver((entries) => {
         let queued = false
         entries.forEach(entry => {
@@ -1055,14 +1063,18 @@ export function resolveInlayPlaceholders(root: HTMLElement) {
                 if (id) {
                     resolveQueue.push({ el, id, type: type || 'inlay' })
                     observer.unobserve(el)
+                    remaining--
                     queued = true
                 }
             }
         })
+        if (remaining <= 0) {
+            observer.disconnect()
+        }
         if (queued) {
             scheduleInlayQueueFlush()
         }
-    }, { rootMargin: '900px 0px' }) // Preload roughly one viewport ahead before scrolling into view
+    }, { root: scrollRoot, rootMargin: '1600px 0px 400px 0px' })
 
     placeholders.forEach(el => observer.observe(el))
 }
