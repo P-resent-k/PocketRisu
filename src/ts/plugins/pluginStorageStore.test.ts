@@ -85,7 +85,7 @@ describe('key encoding', () => {
 })
 
 describe('index + getItem', () => {
-    test('index fetched once; key missing from index → one cheap read, null', async () => {
+    test('index fetched once; key missing from fresh index → null without server read', async () => {
         seed('a', { x: 1 })
         await store.init()
         await store.init()
@@ -96,17 +96,24 @@ describe('index + getItem', () => {
         expect(store.key(5)).toBeNull()
 
         expect(await store.getItem('nope')).toBeNull()
-        expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(1)
+        expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(0)
     })
 
-    // C4: another device may have written the key after the index was fetched.
-    test('index miss → server read; a hit adds the key to the index', async () => {
-        await store.init()
-        expect(store.keys()).toEqual([])
-        seed('remote', { r: 1 })
-        expect(await store.getItem('remote')).toEqual({ r: 1 })
-        expect(store.keys()).toEqual(['remote'])
-        expect(store.size('remote')).toBe(enc.encode('{"r":1}').length)
+    // C4: another device may have written the key after the index aged past trust window.
+    test('stale index miss → server read; a hit adds the key to the index', async () => {
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+        try {
+            await store.init()
+            expect(store.keys()).toEqual([])
+            seed('remote', { r: 1 })
+            // Advance past the 10s fresh-index trust window.
+            nowSpy.mockReturnValue(1_015_000)
+            expect(await store.getItem('remote')).toEqual({ r: 1 })
+            expect(store.keys()).toEqual(['remote'])
+            expect(store.size('remote')).toBe(enc.encode('{"r":1}').length)
+        } finally {
+            nowSpy.mockRestore()
+        }
     })
 
     test('key removed in this session → tombstone, no request until refreshIndex', async () => {

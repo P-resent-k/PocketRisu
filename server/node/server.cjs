@@ -195,7 +195,7 @@ function getEncodedClientDbSnapshot(databaseObject) {
     }
     const raw = Buffer.from(encodeRisuSaveLegacy(databaseObject));
     const etag = computeBufferEtag(raw);
-    encodedDbSnapshot = { dbRef: databaseObject, raw, etag, gzip: null };
+    encodedDbSnapshot = { dbRef: databaseObject, raw, etag, gzip: null, br: null };
     return encodedDbSnapshot;
 }
 
@@ -206,9 +206,24 @@ function getEncodedClientDbGzip(snapshot) {
     return snapshot.gzip;
 }
 
-function clientAcceptsGzip(req) {
+function getEncodedClientDbBrotli(snapshot) {
+    if (!snapshot.br) {
+        snapshot.br = zlib.brotliCompressSync(snapshot.raw, {
+            params: {
+                [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+            },
+        });
+    }
+    return snapshot.br;
+}
+
+function clientAcceptsEncoding(req, encoding) {
     const ae = req.headers['accept-encoding'];
-    return typeof ae === 'string' && /(?:^|[,\s])gzip(?:$|[;,\s])/i.test(ae);
+    if (typeof ae !== 'string') return false;
+    const re = new RegExp(`(?:^|[,\\s])${encoding}(?:\\s*;\\s*q=([0-9.]+))?(?:$|[,\\s])`, 'i');
+    const match = ae.match(re);
+    if (!match) return false;
+    return match[1] === undefined || Number(match[1]) > 0;
 }
 
 function computeBufferEtag(buffer) {
@@ -5007,7 +5022,14 @@ app.get('/api/read', async (req, res, next) => {
                 }
                 res.setHeader('x-db-etag', dbEtag);
                 res.setHeader('Content-Type', 'application/octet-stream');
-                if (clientAcceptsGzip(req)) {
+                if (typeof zlib.brotliCompressSync === 'function' && clientAcceptsEncoding(req, 'br')) {
+                    const br = getEncodedClientDbBrotli(snapshot);
+                    res.setHeader('Content-Encoding', 'br');
+                    res.setHeader('Vary', 'Accept-Encoding');
+                    res.setHeader('Content-Length', String(br.length));
+                    return res.end(br);
+                }
+                if (clientAcceptsEncoding(req, 'gzip')) {
                     const gz = getEncodedClientDbGzip(snapshot);
                     res.setHeader('Content-Encoding', 'gzip');
                     res.setHeader('Vary', 'Accept-Encoding');

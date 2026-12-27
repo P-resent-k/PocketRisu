@@ -28,12 +28,18 @@ import { encodeStorageKeyComponent } from "../storage/persistentKv";
 
 const KV_PREFIX = "plugin-storage/";
 const DEFAULT_CACHE_CAP = 64 * 1024 * 1024;
-const WARM_MAX_KEY_BYTES = 256 * 1024;
-const WARM_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
-const WARM_MAX_KEYS = 2000;
+// Keep boot warm-up strictly limited to lightweight config/index keys so boot
+// does not pull megabytes of inactive room shards or compete with first paint.
+const WARM_MAX_KEY_BYTES = 16 * 1024;
+const WARM_MAX_TOTAL_BYTES = 1536 * 1024;
+const WARM_MAX_KEYS = 200;
 const SYNC_WRITE_ATTEMPTS = 3;
 const SYNC_WRITE_BACKOFF_MS = 500;
 const INDEX_STALE_MS = 30_000;
+// While the server-provided key index is fresh, keys absent from it are treated
+// as missing without serial /api/read round-trips; once older, misses re-check
+// the server so cross-device writes remain discoverable.
+const INDEX_TRUST_MS = 10_000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -109,6 +115,10 @@ function isNegativeCached(key: string): boolean {
         return false;
     }
     return true;
+}
+
+function isIndexFresh(): boolean {
+    return indexFetchedAt > 0 && Date.now() - indexFetchedAt < INDEX_TRUST_MS;
 }
 
 // Per-key write ordering: ONE mechanism for the async and the sync API.
@@ -334,7 +344,7 @@ export async function getItem(key: string): Promise<any | null> {
     // other index miss is read anyway: a miss is cheap and the key may have
     // been written by another device since the index was fetched.
     if (tombstones.has(key)) return null;
-    if (!index.has(key) && isNegativeCached(key)) return null;
+    if (!index.has(key) && (isNegativeCached(key) || isIndexFresh())) return null;
     if (warmPromise && warmKeysInFlight.has(key)) {
         await warmPromise;
         const warmedPending = pendingOp(key);
@@ -478,7 +488,9 @@ export async function setItem(key: string, value: any): Promise<void> {
 
 export async function removeItem(key: string): Promise<void> {
     await init();
-    const knownAbsent = !index.has(key) && !pendingOp(key) && (tombstones.has(key) || isNegativeCached(key));
+    const knownAbsent = !index.has(key)
+        && !pendingOp(key)
+        && (tombstones.has(key) || isNegativeCached(key) || isIndexFresh());
     if (!knownAbsent) {
         const superseded = await enqueue(key, { op: "remove" }, false);
         if (superseded) return;

@@ -70,10 +70,10 @@ beforeEach(() => {
 })
 
 describe('pluginStorageStore small-key warm-up', () => {
-    test('warms small keys in one batch and skips oversized blobs (>256 KiB)', async () => {
+    test('warms lightweight config keys (<=16 KiB) in one batch and skips larger shards', async () => {
         seed('small-1', { n: 1 })
         seed('small-2', { n: 2 })
-        seed('huge', 'x'.repeat(300 * 1024))
+        seed('shard', 'x'.repeat(32 * 1024))
 
         await store.init()
         const [a, b] = await Promise.all([
@@ -85,10 +85,10 @@ describe('pluginStorageStore small-key warm-up', () => {
         expect(calls.filter((c) => c.startsWith('batch:'))).toEqual(['batch:2'])
         expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(0)
 
-        // Huge key is fetched lazily on demand.
-        const huge = await store.getItem('huge')
-        expect(typeof huge).toBe('string')
-        expect(huge.length).toBe(300 * 1024)
+        // Larger room shard is fetched lazily on demand.
+        const shard = await store.getItem('shard')
+        expect(typeof shard).toBe('string')
+        expect(shard.length).toBe(32 * 1024)
         expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(1)
     })
 
@@ -127,22 +127,33 @@ describe('pluginStorageStore small-key warm-up', () => {
         expect(await store.getItem('k2')).toBeNull()
     })
 
-    test('negative-caches server misses and skips redundant removeItem on absent keys', async () => {
-        await store.init()
-        calls.length = 0
+    test('skips absent reads while index is fresh, then negative-caches stale misses and skips redundant removes', async () => {
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(2_000_000)
+        try {
+            await store.init()
+            calls.length = 0
 
-        // First probe hits server (preserving C4 cross-device semantics), repeats hit negative cache.
-        expect(await store.getItem('absent-room')).toBeNull()
-        expect(await store.getItem('absent-room')).toBeNull()
-        expect(await store.getItem('absent-room')).toBeNull()
-        expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(1)
+            // While fresh (<10s), absent key returns null with 0 server reads & 0 removes.
+            expect(await store.getItem('absent-boot')).toBeNull()
+            await store.removeItem('absent-boot')
+            expect(calls.filter((c) => c.startsWith('get:') || c.startsWith('remove:'))).toHaveLength(0)
 
-        // Removing an already-confirmed-absent key skips /api/remove completely.
-        await store.removeItem('absent-room')
-        expect(calls.filter((c) => c.startsWith('remove:'))).toHaveLength(0)
+            // Once index ages past 10s trust window, first probe checks server and repeats hit negative cache.
+            nowSpy.mockReturnValue(2_015_000)
+            expect(await store.getItem('absent-room')).toBeNull()
+            expect(await store.getItem('absent-room')).toBeNull()
+            expect(await store.getItem('absent-room')).toBeNull()
+            expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(1)
 
-        // Writing the key clears negative cache; refreshIndex also clears negative cache.
-        await store.setItem('absent-room', { ok: true })
-        expect(await store.getItem('absent-room')).toEqual({ ok: true })
+            // Removing an already-confirmed-absent key skips /api/remove completely.
+            await store.removeItem('absent-room')
+            expect(calls.filter((c) => c.startsWith('remove:'))).toHaveLength(0)
+
+            // Writing the key clears negative cache.
+            await store.setItem('absent-room', { ok: true })
+            expect(await store.getItem('absent-room')).toEqual({ ok: true })
+        } finally {
+            nowSpy.mockRestore()
+        }
     })
 })

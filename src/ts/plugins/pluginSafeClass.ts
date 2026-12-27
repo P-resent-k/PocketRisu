@@ -6,8 +6,8 @@ import { decodeLocalPluginStorageValue, encodeLocalPluginStorageValue } from "./
 type StorageCacheEntry = { value: unknown; cloneOnRead: boolean };
 const pluginStorage = new Map<string, StorageCacheEntry>();
 const pluginStoragePrefix = 'cache/plugin-storage/';
-const LOCAL_WARM_MAX_KEYS = 500;
-const LOCAL_WARM_MAX_ITEM_BYTES = 256 * 1024;
+const LOCAL_WARM_MAX_KEYS = 200;
+const LOCAL_WARM_MAX_ITEM_BYTES = 32 * 1024;
 // Reads may populate the cache only if no mutation was submitted meanwhile.
 const latestWrite = new Map<string, number>();
 let writeSeq = 0;

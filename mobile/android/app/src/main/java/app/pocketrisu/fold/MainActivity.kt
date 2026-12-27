@@ -128,10 +128,6 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        // Kick off WebView navigation immediately from synchronous boot cache before Compose
-        // composition and async DataStore I/O complete (FGS startup remains gated on DataStore).
-        webController.preloadFromBootCache()
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !viewModel.notifier.hasNotificationPermission()
         ) {
@@ -150,6 +146,15 @@ class MainActivity : ComponentActivity() {
                     onShowToast = { msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() },
                     onFinishApp = { finish() }
                 )
+            }
+        }
+
+        // Start WebView navigation from synchronous boot cache right after the first frame
+        // is scheduled so onCreate() does not block initial drawing (TotalTime) while still
+        // bypassing async DataStore disk I/O. FGS startup remains gated on DataStore.
+        window.decorView.post {
+            if (!isDestroyed && !isFinishing) {
+                webController.preloadFromBootCache()
             }
         }
     }

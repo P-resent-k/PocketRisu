@@ -94,7 +94,7 @@ describe('SafeLocalPluginStorage negative cache, warm-up, and owner dedupe', () 
         expect(await storage.getItem('ad_plugin:room-never-visited')).toBeNull()
         await storage.removeItem('ld_plugin:active:room-never-visited')
 
-        expect(calls.filter((c) => c.startsWith('batch:'))).toEqual(['batch:3:262144:false'])
+        expect(calls.filter((c) => c.startsWith('batch:'))).toEqual(['batch:3:32768:false'])
         expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(0)
         expect(calls.filter((c) => c.startsWith('remove:'))).toHaveLength(0)
 

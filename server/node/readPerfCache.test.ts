@@ -94,6 +94,28 @@ describe('Phase 1 server read cache and batch read', () => {
         })
         expect(initialWrite.status).toBe(200)
 
+        const br1 = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'gzip, deflate, br',
+        })
+        expect(br1.status).toBe(200)
+        expect(br1.headers['content-encoding']).toBe('br')
+        expect(String(br1.headers['vary'] ?? '').toLowerCase()).toContain('accept-encoding')
+        const etag1 = String(br1.headers['x-db-etag'] ?? '')
+        expect(etag1.length).toBeGreaterThan(0)
+        const decodedBr1 = utils.normalizeJSON(await utils.decodeRisuSave(zlib.brotliDecompressSync(br1.body))) as any
+        expect(decodedBr1.username).toBe('Alice')
+
+        const br2 = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'br',
+        })
+        expect(br2.status).toBe(200)
+        expect(br2.headers['x-db-etag']).toBe(etag1)
+        expect(br2.body.equals(br1.body)).toBe(true)
+
         const gz1 = await rawRequest(srv.port, 'GET', '/api/read', {
             'risu-auth': token,
             'file-path': DB_KEY_HEX,
@@ -102,8 +124,7 @@ describe('Phase 1 server read cache and batch read', () => {
         expect(gz1.status).toBe(200)
         expect(gz1.headers['content-encoding']).toBe('gzip')
         expect(String(gz1.headers['vary'] ?? '').toLowerCase()).toContain('accept-encoding')
-        const etag1 = String(gz1.headers['x-db-etag'] ?? '')
-        expect(etag1.length).toBeGreaterThan(0)
+        expect(gz1.headers['x-db-etag']).toBe(etag1)
 
         const decodedGz1 = utils.normalizeJSON(await utils.decodeRisuSave(zlib.gunzipSync(gz1.body))) as any
         expect(decodedGz1.username).toBe('Alice')
