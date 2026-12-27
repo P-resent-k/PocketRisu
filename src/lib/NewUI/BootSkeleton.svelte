@@ -5,10 +5,14 @@
     import './newui.css'
     import {
         ChevronRightIcon,
+        CodeIcon,
+        ContactIcon,
         FolderCogIcon,
         HomeIcon,
+        PackageIcon,
         PanelLeftCloseIcon,
         PanelLeftIcon,
+        PanelLeftOpenIcon,
         PlusIcon,
         SearchIcon,
         SettingsIcon,
@@ -40,7 +44,29 @@
 
 <div class="nu-root" data-layout={layout} role="status" aria-busy="true" aria-label={LoadingStatusState.text || 'Loading PocketRisu'}>
     <div class="nu-shell">
-        {#if layout === 'wide' && !nuState.navCollapsed}
+        {#if layout === 'wide' && nuState.navCollapsed}
+            <nav class="nu-nav nu-nav-rail nu-chrome" aria-hidden="true">
+                <div class="nu-rail">
+                    <span class="nu-rail-btn nu-inert"><PanelLeftOpenIcon size={18} /></span>
+                    <div class="nu-rail-group">
+                        <span class="nu-rail-btn nu-inert" aria-current="true"><HomeIcon size={18} /></span>
+                        <span class="nu-rail-btn nu-inert"><ContactIcon size={18} /></span>
+                        <span class="nu-rail-btn nu-inert"><PackageIcon size={18} /></span>
+                        <span class="nu-rail-btn nu-inert"><CodeIcon size={18} /></span>
+                    </div>
+                    <div class="nu-rail-sep"></div>
+                    <span class="nu-rail-btn nu-inert"><PlusIcon size={18} /></span>
+                    <div class="nu-rail-list">
+                        {#each navRows.slice(0, 5) as _, i (i)}
+                            <span class="nu-rail-btn nu-inert"><span class="boot-sk-box" style="width:28px;height:28px"></span></span>
+                        {/each}
+                    </div>
+                    <div class="nu-rail-foot">
+                        <span class="nu-rail-btn nu-inert"><SettingsIcon size={18} /></span>
+                    </div>
+                </div>
+            </nav>
+        {:else if layout === 'wide'}
             <nav class="nu-nav nu-chrome" aria-hidden="true">
                 <div class="nu-nav-head">
                     <span class="nu-brand">
@@ -99,7 +125,7 @@
         {/if}
 
         <div class="nu-main">
-            {#if layout !== 'wide' || nuState.navCollapsed}
+            {#if layout !== 'wide'}
                 <header class="nu-topbar nu-chrome" aria-hidden="true">
                     {#if layout !== 'phone'}
                         <span class="nu-btn nu-btn-icon nu-inert"><PanelLeftIcon size={18} /></span>

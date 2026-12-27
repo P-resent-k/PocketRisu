@@ -199,4 +199,32 @@ describe('inlay dimensions on the fast path', () => {
         expect(img.hasAttribute('width')).toBe(false)
         expect(getInlayInfosBatch).not.toHaveBeenCalled()
     })
+
+    test('coalesces multiple intersecting inlays in the same tick into one bulk lookup', async () => {
+        const id1 = `batch1-${crypto.randomUUID()}`
+        const id2 = `batch2-${crypto.randomUUID()}`
+        const id3 = `batch3-${crypto.randomUUID()}`
+        getInlayInfosBatch.mockResolvedValueOnce({
+            [id1]: { type: 'image', width: 400, height: 300 },
+            [id2]: { type: 'image', width: 500, height: 400 },
+            [id3]: { type: 'image', width: 600, height: 500 },
+        })
+
+        const root = document.createElement('div')
+        root.innerHTML = parseInlayAssets(`{{inlay::${id1}}} {{inlay::${id2}}} {{inlay::${id3}}}`)
+        document.body.appendChild(root)
+        resolveInlayPlaceholders(root)
+
+        const placeholders = Array.from(root.querySelectorAll<HTMLElement>('[data-inlay-id]'))
+        expect(placeholders).toHaveLength(3)
+
+        intersect[intersect.length - 1](
+            placeholders.map((target) => ({ isIntersecting: true, target }) as any),
+            {} as any,
+        )
+
+        await vi.waitFor(() => expect(root.querySelectorAll('img')).toHaveLength(3))
+        expect(getInlayInfosBatch).toHaveBeenCalledTimes(1)
+        expect(getInlayInfosBatch).toHaveBeenCalledWith([id1, id2, id3])
+    })
 })

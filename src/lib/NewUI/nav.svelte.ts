@@ -2,6 +2,8 @@
 // mobile/foldable shell (benchmarked after RisuPost NewUI).
 // Real app state (selectedCharID, settingsOpen, DBState) stays in shared stores.
 
+import { keepChatReadingPosition } from './navRail'
+
 const PREF_PREFIX = 'pocketrisu-newui-'
 
 export type MobileTab = 'home' | 'characters'
@@ -50,7 +52,10 @@ export const nuState = $state({
 })
 
 export function setNavCollapsed(collapsed: boolean) {
-    nuState.navCollapsed = collapsed
+    if (nuState.navCollapsed === collapsed) return
+    keepChatReadingPosition(() => {
+        nuState.navCollapsed = collapsed
+    })
     writePref('navCollapsed', collapsed ? 'collapsed' : 'open')
 }
 

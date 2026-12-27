@@ -38,7 +38,10 @@
         display: none; width: 272px; flex-shrink: 0; flex-direction: column;
         border-right: 1px solid var(--ps-line); background: var(--ps-bg0);
       }
-      #preloading[data-nav-collapsed="1"] .ps-nav { display: none !important; }
+      #preloading[data-nav-collapsed="1"] .ps-nav { width: 56px; align-items: center; }
+      #preloading[data-nav-collapsed="1"] .ps-nav-full { display: none; }
+      #preloading .ps-rail-pre { display: none; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; width: 100%; }
+      #preloading[data-nav-collapsed="1"] .ps-rail-pre { display: flex; }
       #preloading .ps-nav-head {
         height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; font-weight: 600;
       }
@@ -119,7 +122,7 @@
       }
       @media (min-width: 1024px) {
         #preloading .ps-nav { display: flex; }
-        #preloading:not([data-nav-collapsed="1"]) .ps-top { display: none; }
+        #preloading .ps-top { display: none; }
       }
     </style>
     <script>
@@ -156,6 +159,13 @@
     <!-- App-shell skeleton, replaced seamlessly when /src/main.ts mounts App -->
     <div id="preloading" aria-busy="true" aria-label="Loading PocketRisu">
       <div class="ps-nav" aria-hidden="true">
+        <div class="ps-rail-pre">
+          <div class="ps-b" style="width:28px;height:28px;margin-top:8px"></div>
+          <div class="ps-b" style="width:28px;height:28px"></div>
+          <div class="ps-b" style="width:28px;height:28px"></div>
+          <div class="ps-b" style="width:28px;height:28px"></div>
+        </div>
+        <div class="ps-nav-full">
         <div class="ps-nav-head">
           <img class="ps-logo" src="/logo_32.png" alt="" />
           <span>PocketRisu</span>
@@ -173,6 +183,7 @@
           <div class="ps-nav-item"><div class="ps-b" style="width:28px;height:28px;flex-shrink:0"></div><div class="ps-b" style="height:14px;width:60%"></div></div>
           <div class="ps-nav-item"><div class="ps-b" style="width:28px;height:28px;flex-shrink:0"></div><div class="ps-b" style="height:14px;width:80%"></div></div>
           <div class="ps-nav-item"><div class="ps-b" style="width:28px;height:28px;flex-shrink:0"></div><div class="ps-b" style="height:14px;width:64%"></div></div>
+        </div>
         </div>
       </div>
       <div class="ps-main">

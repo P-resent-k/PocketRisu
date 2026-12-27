@@ -22,8 +22,15 @@
         if (!menuOpen) {
             const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
             const width = Math.min(280, window.innerWidth - 16)
-            const right = Math.max(8, Math.min(window.innerWidth - r.right, window.innerWidth - width - 8))
-            menuStyle = `top:${Math.round(r.bottom + 4)}px;right:${Math.round(right)}px`
+            if (r.left < window.innerWidth / 2) {
+                // Anchor beside the left icon rail when triggered from the left side.
+                const left = Math.min(r.right + 8, Math.max(8, window.innerWidth - width - 8))
+                const top = Math.min(r.top, Math.max(8, window.innerHeight - 240))
+                menuStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px`
+            } else {
+                const right = Math.max(8, Math.min(window.innerWidth - r.right, window.innerWidth - width - 8))
+                menuStyle = `top:${Math.round(r.bottom + 4)}px;right:${Math.round(right)}px`
+            }
         }
         menuOpen = !menuOpen
     }

@@ -896,13 +896,25 @@ export function parseInlayAssets(data:string){
 // Global resolve queue for inlay placeholders
 const resolveQueue: { el: HTMLElement, id: string, type: string }[] = []
 let isResolvingPlaceholders = false
+let inlayFlushScheduled = false
+
+// Coalesce all placeholders intersecting in the same tick/frame into a single
+// /api/assets/bulk-read batch instead of firing a 1-item batch on the first hit.
+function scheduleInlayQueueFlush() {
+    if (inlayFlushScheduled || isResolvingPlaceholders) return
+    inlayFlushScheduled = true
+    queueMicrotask(() => {
+        inlayFlushScheduled = false
+        void processInlayQueue()
+    })
+}
 
 async function processInlayQueue() {
     if (isResolvingPlaceholders || resolveQueue.length === 0) return
     isResolvingPlaceholders = true
 
     while (resolveQueue.length > 0) {
-        const batch = resolveQueue.splice(0, 20)
+        const batch = resolveQueue.splice(0, 40)
 
         const unknownIds = Array.from(new Set(batch
             .filter(({ id }) => !blobUrlCache.has(id))
@@ -1034,6 +1046,7 @@ export function resolveInlayPlaceholders(root: HTMLElement) {
     if (placeholders.length === 0) return
 
     const observer = new IntersectionObserver((entries) => {
+        let queued = false
         entries.forEach(entry => {
             if (entry.isIntersecting) {
                 const el = entry.target as HTMLElement
@@ -1042,11 +1055,14 @@ export function resolveInlayPlaceholders(root: HTMLElement) {
                 if (id) {
                     resolveQueue.push({ el, id, type: type || 'inlay' })
                     observer.unobserve(el)
-                    processInlayQueue()
+                    queued = true
                 }
             }
         })
-    }, { rootMargin: '200px' }) // Start loading a bit before they scroll into view
+        if (queued) {
+            scheduleInlayQueueFlush()
+        }
+    }, { rootMargin: '900px 0px' }) // Preload roughly one viewport ahead before scrolling into view
 
     placeholders.forEach(el => observer.observe(el))
 }

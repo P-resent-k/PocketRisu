@@ -5,7 +5,8 @@
     import CharacterList from './CharacterList.svelte'
     import PluginButtons from './PluginButtons.svelte'
     import SettingsShortcuts from './SettingsShortcuts.svelte'
-    import { setNavCollapsed } from './nav.svelte'
+    import SidebarRail from './SidebarRail.svelte'
+    import { nuState, setNavCollapsed } from './nav.svelte'
     import { getNewUiLabels } from './i18n'
 
     interface Props {
@@ -15,9 +16,13 @@
     let { drawer = false, onPick = () => {} }: Props = $props()
 
     const t = $derived(getNewUiLabels())
+    const rail = $derived(!drawer && nuState.navCollapsed)
 </script>
 
-<nav class="nu-nav nu-chrome" class:nu-nav-drawer={drawer} aria-label={t.characters}>
+<nav class="nu-nav nu-chrome" class:nu-nav-drawer={drawer} class:nu-nav-rail={rail} aria-label={t.characters}>
+    {#if rail}
+        <SidebarRail />
+    {:else}
     <div class="nu-nav-head">
         <span class="nu-brand">
             <img class="nu-logo" src="/logo_32.png" alt="" aria-hidden="true" />
@@ -72,4 +77,5 @@
             <SettingsIcon size={18} />
         </button>
     </div>
+    {/if}
 </nav>

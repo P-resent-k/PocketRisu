@@ -171,7 +171,7 @@
 
 <div class="nu-root" data-layout={layout}>
     <div class="nu-shell">
-        {#if layout === 'wide' && !nuState.navCollapsed}
+        {#if layout === 'wide'}
             <Navigator />
         {:else if layout === 'narrow' && nuState.navOpen}
             <button type="button" class="nu-scrim" aria-label={t.closePanel} onclick={() => (nuState.navOpen = false)}></button>
@@ -184,7 +184,7 @@
             <ChatView {layout} {dockInspector} />
         {:else}
             <div class="nu-main">
-                {#if layout !== 'wide' || nuState.navCollapsed}
+                {#if layout !== 'wide'}
                     <header class="nu-topbar nu-chrome">
                         {#if layout === 'narrow'}
                             <button
@@ -194,17 +194,6 @@
                                 aria-label={t.toggleSidebar}
                                 aria-expanded={nuState.navOpen}
                                 onclick={() => (nuState.navOpen = !nuState.navOpen)}
-                            >
-                                <PanelLeftIcon size={18} />
-                            </button>
-                        {:else if layout === 'wide'}
-                            <button
-                                type="button"
-                                class="nu-btn nu-btn-icon"
-                                title={t.toggleSidebar}
-                                aria-label={t.toggleSidebar}
-                                data-nu-nav-toggle
-                                onclick={toggleNavCollapsed}
                             >
                                 <PanelLeftIcon size={18} />
                             </button>

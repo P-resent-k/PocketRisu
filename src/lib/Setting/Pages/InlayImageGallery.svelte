@@ -371,7 +371,7 @@
     observer?.disconnect()
     observer = new IntersectionObserver(
       (entries) => { if (entries[0]?.isIntersecting) loadMore() },
-      { root: rootEl, rootMargin: '200px 0px', threshold: 0 }
+      { root: rootEl, rootMargin: '600px 0px', threshold: 0 }
     )
     observer.observe(loadMoreSentinel)
     return () => {
