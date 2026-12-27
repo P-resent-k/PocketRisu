@@ -49,3 +49,51 @@ export function deepTouch(value: any, seen?: WeakSet<object>): void {
         $state.snapshot(value)
     }
 }
+
+// Keep reactive subscriptions in independent derived blocks so switching chats,
+// characters, or streaming a single message does not re-walk every older message,
+// module, or lorebook on every flush.
+export function chunkedTouch<T>(read: () => readonly T[] | undefined, size = 64) {
+    const count = $derived(Math.ceil((read()?.length ?? 0) / size))
+    function block(start: number, last: boolean) {
+        const marker = $derived.by(() => {
+            const rows = read()
+            if (rows) {
+                const end = last ? rows.length : start + size
+                const seen = new WeakSet<object>()
+                for (let i = start; i < end; i++) deepTouch(rows[i], seen)
+            }
+            return {}
+        })
+        return () => marker
+    }
+    const blocks = $derived.by(() => Array.from({ length: count }, (_, i) => block(i * size, i === count - 1)))
+    return () => {
+        // Also subscribe to empty array replacement, length and removal.
+        void read()?.length
+        for (const touch of blocks) touch()
+    }
+}
+
+// Split chat message tracking (chunked) from chat metadata tracking so edits
+// and streaming do not re-traverse unrelated messages or large metadata fields.
+export function chatTouch<T extends { message?: readonly unknown[] }>(read: () => T | undefined) {
+    const touchMessages = chunkedTouch(() => read()?.message)
+    const revision = $derived.by(() => {
+        touchMessages()
+        return Symbol()
+    })
+    const metadata = $derived.by(() => {
+        const chat = read()
+        if (chat) {
+            for (const key of Object.keys(chat)) {
+                if (key !== 'message') deepTouch((chat as Record<string, unknown>)[key])
+            }
+        }
+        return Symbol()
+    })
+    return () => {
+        void metadata
+        return revision
+    }
+}

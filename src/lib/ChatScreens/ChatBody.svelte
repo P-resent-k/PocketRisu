@@ -5,6 +5,7 @@
     import { alertError } from "../../ts/alert"
     import { tick } from 'svelte'
     import { addMetadataToElement, getDistance, ParseMarkdown, postTranslationParse, resolveInlayPlaceholders, trimMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
+    import { getChatBodyRenderCacheEpoch, peekChatBodyRenderCache, storeChatBodyRenderCache } from "../../ts/parser/chatBodyRenderCache"
     import { getLLMCache, translateHTML } from "../../ts/translator/translator"
     import { getModuleAssets, getModules } from "src/ts/process/modules";
     import { getCurrentCharacter } from "src/ts/storage/database.svelte";
@@ -208,6 +209,66 @@
         return translationFlight
     }
     let lastRenderedRevision: number | null = null
+    let initialMountResolved = false
+    let initialCacheModeDone = false
+
+    const buildBodyCacheKey = (
+        cacheMode: 'initial' | 't0' | 't1',
+        data: string | undefined,
+        charArg: string | simpleCharacterArgument | null,
+        chatID: number,
+        rev: number,
+    ): string => {
+        if (!data || !data.trim()) return ''
+        let currentChar: ReturnType<typeof getCurrentCharacter> | undefined
+        let modules: ReturnType<typeof getModules> = []
+        try {
+            currentChar = getCurrentCharacter()
+            modules = getModules() ?? []
+        } catch {
+            return ''
+        }
+        const currentChat = currentChar?.chats?.[currentChar.chatPage]
+        const chatRoomId = currentChat?.id ?? ''
+        const chaId = typeof charArg === 'string' ? charArg : (charArg?.chaId ?? currentChar?.chaId ?? '')
+        if (!chaId || !chatRoomId) return ''
+        const activeMods = modules.map((m) => m?.id ?? '').join(',')
+        const scriptState = currentChat?.scriptstate
+        const scriptStateSig = scriptState && Object.keys(scriptState).length > 0 ? JSON.stringify(scriptState) : ''
+        const db = DBState.db
+        const translateCfg = `${!!(db?.autoTranslate && db?.translator)}|${!!db?.autoTranslateCachedOnly}|${db?.translatorType ?? ''}|${!!db?.translateBeforeHTMLFormatting}|${!!db?.legacyTranslation}`
+        const visualCfg = `${!!db?.hideAllImages}|${!!db?.customQuotes}|${db?.customQuotes ? JSON.stringify(db?.customQuotesData ?? null) : ''}|${!!db?.unformatQuotes}|${!!db?.blockquoteStyling}|${db?.hideAllImages ? JSON.stringify([db?.colorScheme?.darkbg, db?.colorScheme?.darkBorderc, db?.colorScheme?.textcolor2]) : ''}|${db?.assetWidth ?? ''}`
+        return `${getChatBodyRenderCacheEpoch()}\0${chaId}\0${chatRoomId}\0${chatID}\0${firstMessage ? 1 : 0}\0${role ?? ''}\0${rev}\0${cacheMode}\0${translateCfg}\0${visualCfg}\0${activeMods}\0${scriptStateSig}\0${data}`
+    }
+
+    const saveToBodyCache = (
+        data: string,
+        charArg: string | simpleCharacterArgument | null,
+        chatID: number,
+        rev: number,
+        rawHtml: string,
+        effectiveTranslated: boolean,
+        saveAsInitial: boolean,
+    ) => {
+        if (isStreaming || renderRawStreaming) return
+        if (!hasRenderableResult(rawHtml) || rawHtml === PENDING_TRANSLATION_HANDOFF || rawHtml === translationLoadingHTML) {
+            return
+        }
+        const modeKey = buildBodyCacheKey(effectiveTranslated ? 't1' : 't0', data, charArg, chatID, rev)
+        if (!modeKey) return
+        const entry = {
+            rawHtml,
+            trimmedHtml: trimMarkdown(rawHtml),
+            translated: effectiveTranslated,
+        }
+        storeChatBodyRenderCache(modeKey, entry)
+        if (saveAsInitial) {
+            const initKey = buildBodyCacheKey('initial', data, charArg, chatID, rev)
+            if (initKey) {
+                storeChatBodyRenderCache(initKey, entry)
+            }
+        }
+    }
 
     function getCbsCondition(){
         try{
@@ -295,6 +356,9 @@
                 const transResult = await startTranslationFlight(translationRequest, mode)
                 if(hasRenderableResult(transResult)){
                     lastParsedQueue = transResult
+                    saveToBodyCache(data, charArg, chatID, requestedRevision, transResult, true, !initialCacheModeDone || !!(DBState.db?.autoTranslate && DBState.db?.translator))
+                    initialCacheModeDone = true
+                    initialMountResolved = true
                 }
                 return transResult
             }
@@ -302,6 +366,9 @@
                 const marked = await ParseMarkdown(data, charArg, mode, chatID, getCbsCondition())
                 lastParsedQueue = marked
                 lastCharArg = charArg
+                saveToBodyCache(data, charArg, chatID, requestedRevision, marked, false, !initialCacheModeDone)
+                initialCacheModeDone = true
+                initialMountResolved = true
                 return marked
             }   
         } catch (error) {
@@ -428,15 +495,65 @@
         }
     }
 
-    let markParsingResult = $derived.by(() => markParsing(msgDisplay, character, idx, renderRevision))
+    let syncCacheHit = $derived.by(() => {
+        if (shouldRenderRawStreaming || isStreaming || retranslate) {
+            return null
+        }
+        // Track reactive inputs so edits / translate toggles re-check the cache.
+        const currentTranslated = translated
+        const data = msgDisplay
+        const charArg = character
+        const chatID = idx
+        const rev = renderRevision
+        if (!initialMountResolved) {
+            const initKey = buildBodyCacheKey('initial', data, charArg, chatID, rev)
+            const hit = peekChatBodyRenderCache(initKey)
+            if (hit) {
+                return { entry: hit, keyMode: 'initial' as const }
+            }
+            return null
+        }
+        const modeKey = buildBodyCacheKey(currentTranslated ? 't1' : 't0', data, charArg, chatID, rev)
+        const hit = peekChatBodyRenderCache(modeKey)
+        if (hit) {
+            return { entry: hit, keyMode: currentTranslated ? ('t1' as const) : ('t0' as const) }
+        }
+        return null
+    })
+
+    let markParsingResult = $derived.by(() => {
+        if (shouldRenderRawStreaming || syncCacheHit) {
+            return null
+        }
+        return markParsing(msgDisplay, character, idx, renderRevision)
+    })
 
     $effect(() => {
         if(shouldRenderRawStreaming){
             return
         }
-        markParsingResult
+        const hit = syncCacheHit
+        if (hit) {
+            lastParsed = hit.entry.rawHtml
+            lastCharArg = character
+            lastChatId = idx
+            lastRenderedRevision = renderRevision
+            initialMountResolved = true
+            initialCacheModeDone = true
+            if (hit.keyMode === 'initial' && translated !== hit.entry.translated) {
+                translated = hit.entry.translated
+            }
+            void (async () => {
+                await checkImg()
+                await tick()
+                if (bodyRoot) resolveInlayPlaceholders(bodyRoot)
+            })()
+            return
+        }
+        const pending = markParsingResult
+        if (!pending) return
         void checkImg()
-        markParsingResult.then(async () => {
+        pending.then(async () => {
             await checkImg()
             await tick() // Wait for Svelte to re-render the {:then} block into DOM
             if (bodyRoot) resolveInlayPlaceholders(bodyRoot)
@@ -457,7 +574,9 @@
 
 {#if shouldRenderRawStreaming}
     <span class="whitespace-pre-wrap">{rawStreamingText}</span>
-{:else}
+{:else if syncCacheHit}
+    {@html addMetadataToElement(syncCacheHit.entry.trimmedHtml, modelShortName)}
+{:else if markParsingResult}
     {#await markParsingResult}
         {#if lastParsed}
             {@html addMetadataToElement(trimMarkdown(lastParsed), modelShortName)}

@@ -7,7 +7,7 @@ import { get } from "svelte/store";
 import streamSaver from 'streamsaver';
 import { setDatabase, type Database, defaultSdDataFunc, getDatabase, appVer, nodeOnlyVer, getCurrentCharacter, loadTogglesFromChat } from "./storage/database.svelte";
 import { checkRisuUpdate } from "./update";
-import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, selIdState, ReloadGUIPointer, bodyIntercepterStore, claimLoadingOverlay, chatDeselected } from "./stores.svelte";
+import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, selIdState, ReloadGUIPointer, reloadGuiWithoutClearingCache, bodyIntercepterStore, claimLoadingOverlay, chatDeselected } from "./stores.svelte";
 import { recordDbTransferSize } from "./transferSize";
 import { newSaveTiming, recordSaveSample, type SaveOutcome, type SaveTiming } from "./storage/saveMetrics";
 import { loadPlugins } from "./plugins/plugins.svelte";
@@ -32,7 +32,7 @@ import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
 import { language } from "src/lang";
 import { startObserveDom } from "./observer.svelte";
 import { updateGuisize } from "./gui/guisize";
-import { deepTouch } from "./gui/deepTouch.svelte";
+import { chatTouch, chunkedTouch, deepTouch } from "./gui/deepTouch.svelte";
 import { pruneHiddenCharacterIds, prunePinnedCharacterIds } from "./characterOrder";
 import { updateLorebooks, deselectCharacter } from "./characters";
 import { mergeServerDbWithTrackedLocalChanges, withTrackedCharacters, hasAmbiguousCharacterIds } from "./storage/rebaseMerge";
@@ -888,6 +888,22 @@ export async function saveDb() {
         });
         window.addEventListener('pagehide', flushImmediate);
 
+        const activeCharacter = () => DBState?.db?.characters?.[selIdState]
+        const touchBotPresets = chunkedTouch(() => DBState.db.botPresets, 4)
+        const touchModules = chunkedTouch(() => DBState.db.modules, 4)
+        const touchPlugins = chunkedTouch(() => DBState.db.plugins, 4)
+        const touchActiveChat = chatTouch(() => {
+            const c = activeCharacter()
+            return c?.chats?.[c.chatPage]
+        })
+        const touchCharArrays: Record<string, () => void> = {
+            globalLore: chunkedTouch(() => activeCharacter()?.globalLore, 32),
+            additionalAssets: chunkedTouch(() => activeCharacter()?.additionalAssets, 128),
+            emotionImages: chunkedTouch(() => activeCharacter()?.emotionImages, 64),
+            customscript: chunkedTouch(() => activeCharacter()?.customscript, 16),
+            triggerscript: chunkedTouch(() => activeCharacter()?.triggerscript, 4),
+        }
+
         $effect(() => {
             for (const key in DBState.db) {
                 if (
@@ -906,7 +922,7 @@ export async function saveDb() {
         })
         $effect(() => {
             DBState.db.botPresetsId
-            try { deepTouch(DBState.db.botPresets) } catch (e) {
+            try { touchBotPresets() } catch (e) {
                 console.warn('[Save] deepTouch(botPresets) failed:', e)
                 return
             }
@@ -918,7 +934,7 @@ export async function saveDb() {
             saveTimeoutExecute()
         })
         $effect(() => {
-            try { deepTouch(DBState.db.modules) } catch (e) {
+            try { touchModules() } catch (e) {
                 console.warn('[Save] deepTouch(modules) failed:', e)
                 return
             }
@@ -930,7 +946,7 @@ export async function saveDb() {
             saveTimeoutExecute()
         })
         $effect(() => {
-            deepTouch(DBState.db.plugins)
+            touchPlugins()
             if (!didInitPluginsEffect) {
                 didInitPluginsEffect = true
                 return
@@ -963,22 +979,28 @@ export async function saveDb() {
             }
             knownCharacterIds = currentCharacterIdSet
 
-            if (DBState?.db?.characters?.[selIdState]) {
-                for (const key in DBState.db.characters[selIdState]) {
+            const selChar = DBState?.db?.characters?.[selIdState]
+            if (selChar) {
+                for (const key in selChar) {
                     // Exclude chats — chat changes are tracked via chat-specific server save, not database.bin
-                    if (key !== 'chats') {
-                        deepTouch(DBState.db.characters[selIdState][key])
+                    if (key === 'chats') continue
+                    const chunked = touchCharArrays[key]
+                    if (chunked) {
+                        chunked()
+                    } else {
+                        deepTouch((selChar as unknown as Record<string, unknown>)[key])
                     }
                 }
                 // Track stub metadata and chat ordering for database.bin persistence.
-                deepTouch(DBState.db.characters[selIdState].chats.map(c => ({
-                    id: c.id,
-                    name: c.name,
-                    lastDate: c.lastDate,
-                    folderId: c.folderId,
-                })))
-                if (changeTracker.character[0] !== DBState.db.characters[selIdState]?.chaId) {
-                    changeTracker.character.unshift(DBState.db.characters[selIdState]?.chaId)
+                for (let ci = 0; ci < selChar.chats.length; ci++) {
+                    const c = selChar.chats[ci]
+                    void c.id
+                    void c.name
+                    void c.lastDate
+                    void c.folderId
+                }
+                if (changeTracker.character[0] !== selChar.chaId) {
+                    changeTracker.character.unshift(selChar.chaId)
                 }
             }
             if (!didInitGeneralEffect) {
@@ -993,7 +1015,7 @@ export async function saveDb() {
             const activeChar = DBState?.db?.characters?.[selIdState]
             const activeChat = activeChar?.chats?.[activeChar?.chatPage]
             if (activeChat) {
-                deepTouch(activeChat)
+                touchActiveChat()
             }
 
             const activeChaId = activeChar?.chaId ?? ''
@@ -3582,7 +3604,7 @@ export function changeChatTo(IdOrIndex: string | number) {
             loadTogglesFromChat(newChat)
         }
     }
-    ReloadGUIPointer.set(Math.random())
+    reloadGuiWithoutClearingCache(Math.random())
 }
 
 export function createChatCopyName(originalName: string,type:'Copy'|'Branch'): string {

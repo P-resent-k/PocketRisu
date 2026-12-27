@@ -8,7 +8,7 @@ import { convertExternalLorebook } from "./lorebook.svelte"
 import { compressImage } from '../media'
 import type { AssetManifestDescriptor } from '../storage/nodeStorage'
 import { decodeRPack, encodeRPack } from "../rpack/rpack_js"
-import { HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
+import { HideIconStore, moduleBackgroundEmbedding, reloadGuiWithoutClearingCache } from "../stores.svelte"
 import {get} from "svelte/store"
 import { convertCharacterToModule, convertModuleToCharacter } from "../interchangeability"
 import { exportCharacterCard, importCharacterProcess } from "../characterCards"
@@ -667,7 +667,7 @@ export function moduleUpdate(){
     HideIconStore.set(getCurrentCharacter()?.hideChatIcon || moduleHideIcon)
 
     if(lastModuleIds !== ids){
-        ReloadGUIPointer.set(get(ReloadGUIPointer) + 1)
+        reloadGuiWithoutClearingCache()
         lastModuleIds = ids
     }
 }

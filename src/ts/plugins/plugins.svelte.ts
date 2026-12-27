@@ -14,6 +14,7 @@ import { pluginCodeTranspiler } from "./apiV3/transpiler";
 import * as pluginStorageStore from "./pluginStorageStore";
 import { PLUGIN_CUSTOM_STORAGE_KEY, applyPluginDbKey, installApprovedPlugins, pluginCustomStorageProxy } from "./pluginDbProxy";
 import { hydratePluginCharacterSnapshotSync, restorePluginCharacterManifest, restorePluginDbKey } from './pluginCharacterSnapshot';
+import { clearChatBodyRenderCache } from '../parser/chatBodyRenderCache';
 
 export const customProviderStore = writable([] as string[])
 
@@ -629,6 +630,9 @@ export const getV2PluginAPIs = () => {
         addRisuScriptHandler: (name: ScriptMode, func: EditFunction) => {
             if (pluginV2['edit' + name]) {
                 pluginV2['edit' + name].add(func)
+                if (name === ('display' as unknown as ScriptMode)) {
+                    clearChatBodyRenderCache()
+                }
             }
             else {
                 throw (`script handler named ${name} not found`)
@@ -637,6 +641,9 @@ export const getV2PluginAPIs = () => {
         removeRisuScriptHandler: (name: ScriptMode, func: EditFunction) => {
             if (pluginV2['edit' + name]) {
                 pluginV2['edit' + name].delete(func)
+                if (name === ('display' as unknown as ScriptMode)) {
+                    clearChatBodyRenderCache()
+                }
             }
             else {
                 throw (`script handler named ${name} not found`)
@@ -933,6 +940,7 @@ export async function loadV2Plugin(plugins: RisuPlugin[]) {
 
         pluginV2.providers.clear()
         pluginV2.editdisplay.clear()
+        clearChatBodyRenderCache()
         pluginV2.editoutput.clear()
         pluginV2.editprocess.clear()
         pluginV2.editinput.clear()

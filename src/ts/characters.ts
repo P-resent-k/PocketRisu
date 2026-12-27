@@ -597,6 +597,7 @@ export function characterFormatUpdate(indexOrCharacter:number|character, arg:{
     cha.backgroundHTML ??= ''
     cha.backgroundCSS ??= ''
     cha.creation_date ??= Date.now()
+    const originalCha = cha
     cha.globalLore = updateLorebooks(cha.globalLore)
     if(!cha.newGenData){
         cha = updateInlayScreen(cha)
@@ -613,7 +614,7 @@ export function characterFormatUpdate(indexOrCharacter:number|character, arg:{
     if(arg.updateInteraction){
         cha.nodeOnlyLastOpenedAt = Date.now()
     }
-    if(typeof(indexOrCharacter) === 'number'){
+    if(typeof(indexOrCharacter) === 'number' && cha !== originalCha){
         setCharacterByIndex(indexOrCharacter, cha)
     }
     for(let i = 0; i < cha.chats.length; i++){
@@ -630,6 +631,17 @@ export function characterFormatUpdate(indexOrCharacter:number|character, arg:{
 }
 
 export function updateLorebooks(book:loreBook[]){
+    if (!Array.isArray(book) || book.length === 0) return book
+    let needsUpdate = false
+    for (let i = 0; i < book.length; i++) {
+        if ((book[i].bookVersion ?? 1) < 2) {
+            needsUpdate = true
+            break
+        }
+    }
+    if (!needsUpdate) {
+        return book
+    }
     return book.map((v) => {
         v.bookVersion ??= 1
         if(v.bookVersion >= 2){

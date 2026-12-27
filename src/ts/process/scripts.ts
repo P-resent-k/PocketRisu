@@ -12,6 +12,7 @@ import { HypaProcesser } from "./memory/hypamemory";
 import { runLuaEditTrigger } from "./scriptings";
 import { pluginV2 } from "../plugins/plugins.svelte";
 import { runTrigger } from "./triggers";
+import { WeightedCache } from "../weightedCache";
 
 const dreg = /{{data}}/g
 const randomness = /\|\|\|/g
@@ -76,35 +77,63 @@ export async function importRegex(o?:customscript[]):Promise<customscript[]>{
 }
 
 let bestMatchCache = new Map<string, string>()
-let processScriptCache = new Map<string, string>()
+const templateIds = new WeightedCache<number>(2 * 1024 * 1024, 1024, () => 8)
+let nextTemplateId = 0
+const processScriptCache = new WeightedCache<string>(6 * 1024 * 1024, 300, (text) => text.length * 2)
+const compiledRegexCache = new Map<string, RegExp>()
+const COMPILED_REGEX_CACHE_MAX = 512
 
-function generateScriptCacheKey(scripts: customscript[], data: string, mode: ScriptMode, chatID = -1, cbsConditions: CbsConditions = {}) {
-    let hash = data + '|||' + mode + '|||';
+function getCachedRegExp(input: string, flag: string): RegExp {
+    const key = flag + '\0' + input
+    let reg = compiledRegexCache.get(key)
+    if (reg) {
+        reg.lastIndex = 0
+        compiledRegexCache.delete(key)
+        compiledRegexCache.set(key, reg)
+        return reg
+    }
+    reg = new RegExp(input, flag)
+    if (compiledRegexCache.size >= COMPILED_REGEX_CACHE_MAX) {
+        const oldest = compiledRegexCache.keys().next().value
+        if (oldest !== undefined) compiledRegexCache.delete(oldest)
+    }
+    compiledRegexCache.set(key, reg)
+    return reg
+}
+
+function templateId(text: string): number {
+    const existing = templateIds.get(text)
+    if (existing !== undefined) return existing
+    const id = ++nextTemplateId
+    templateIds.set(text, id)
+    return id
+}
+
+function generateScriptCacheKey(scripts: customscript[], data: string, mode: ScriptMode, chatID = -1, assetScope = ''): string | undefined {
+    const fields: (string | number | boolean)[] = [assetScope, mode, chatID]
     for (const script of scripts) {
-        if(script.type !== mode){
-            continue
-        }
-        hash += `${script.flag?.includes('<cbs>') ? risuChatParser(script.in, { chatID: chatID, cbsConditions }) : script.in}|||${script.out}${chatID}|||${script.flag ?? ''}|||${script.ableFlag ? 1 : 0}`;
+        if (script.type !== mode) continue
+        if (typeof script.in !== 'string' || typeof script.out !== 'string' || script.out.startsWith('@@')) return undefined
+        if (script.ableFlag && /<[^>]*\b(?:inject|repeat_back|cbs)\b/.test(script.flag ?? '')) return undefined
+        fields.push(templateId(script.in), templateId(script.out), script.flag ?? '', !!script.ableFlag)
     }
-    return hash;
+    return JSON.stringify(fields) + '\0' + data
 }
 
-function cacheScript(hash:string, result:string){
+function cacheScript(hash: string | undefined, result: string){
+    if (hash === undefined) return
     processScriptCache.set(hash, result)
-
-    if(processScriptCache.size > 1000){
-        processScriptCache.delete(processScriptCache.keys().next().value)
-    }
-
 }
 
-function getScriptCache(hash:string){
-    return processScriptCache.get(hash)
+function getScriptCache(hash: string | undefined){
+    return hash === undefined ? undefined : processScriptCache.get(hash)
 }
 
 export function resetScriptCache(){
-    processScriptCache = new Map()
+    templateIds.clear()
+    processScriptCache.clear()
     bestMatchCache.clear()
+    compiledRegexCache.clear()
 }
 
 const MAX_SCRIPT_CBS_PASSES = 5
@@ -155,19 +184,28 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         }
     }
 
-    const scripts = (db.presetRegex ?? []).concat(char.customscript).concat(getModuleRegexScripts())
+    const scripts: customscript[] = []
+    const cbsSources: string[] = [data]
+    const collectScripts = (list?: customscript[]) => {
+        if (!list) return
+        for (const script of list) {
+            if (script?.type !== mode) continue
+            scripts.push(script)
+            cbsSources.push(script.in, script.out)
+        }
+    }
+    collectScripts(db.presetRegex)
+    collectScripts(char.customscript)
+    collectScripts(getModuleRegexScripts())
     // Scripts below run the synchronous parser on their own output, so a list
     // token introduced by a script template needs its manifests loaded now.
-    await hydrateAssetListsForCbs(char, [
-        data,
-        ...scripts.filter((script) => script.type === mode).flatMap((script) => [script.in, script.out]),
-    ])
+    await hydrateAssetListsForCbs(char, cbsSources)
     data = parseScriptCBS(data, chatID, cbsConditions)
     // Identical text can resolve to different assets in each character.
     const assetScope = db.dynamicAssets ? char.chaId + ':' + !!db.dynamicAssetsEditDisplay : ''
-    const hash = assetScope + '|||' + generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions)
+    const hash = generateScriptCacheKey(scripts, data, mode, chatID, assetScope)
     const cached = getScriptCache(hash)
-    if(cached){
+    if(cached !== undefined){
         return {data: cached, emoChanged: false}
     }
     
@@ -211,7 +249,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                 input = risuChatParser(input, { chatID: chatID, cbsConditions })
             }
 
-            const reg = new RegExp(input, flag)
+            const reg = getCachedRegExp(input, flag)
             if(outScript.startsWith('@@') || pscript.actions.length > 0){
                 if(reg.test(data)){
                     if(outScript.startsWith('@@emo ')){
@@ -345,10 +383,9 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     for (const script of scripts){
         if(script.ableFlag && script.flag?.includes('<')){
             const rregex = /<(.+?)>/g
-            const scriptData = safeStructuredClone(script)
             let order = 0
             const actions:string[] = []
-            scriptData.flag = scriptData.flag?.replace(rregex, (v:string, p1:string) => {
+            const strippedFlag = script.flag.replace(rregex, (v:string, p1:string) => {
                 const meta = p1.split(',').map((v) => v.trim())
                 for(const m of meta){
                     if(m.startsWith('order ')){
@@ -363,7 +400,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                 return ''
             })
             parsedScripts.push({
-                script: scriptData,
+                script: { ...script, flag: strippedFlag },
                 order,
                 actions
             })

@@ -1,13 +1,68 @@
 <script lang="ts">
     import type { character, Message, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
-    import { mount, onDestroy, unmount } from 'svelte';
+    import { mount, onDestroy, unmount, untrack } from 'svelte';
     import Chat from './Chat.svelte';
     import { getCharImage } from 'src/ts/characters';
     import { createSimpleCharacter, DBState, selectedCharID, ReloadChatPointer } from 'src/ts/stores.svelte';
     import { chatFoldedStateMessageIndex } from 'src/ts/globalApi.svelte';
     import { get } from 'svelte/store';
     import { scrollWithinContainer } from './scrollWithin';
-    
+    import { createOffscreenSkipper, revealMessage, type OffscreenSkipper } from 'src/ts/gui/offscreenMessages';
+
+    // Progressive fresh-render reveal: mount only the newest viewport slice on
+    // frame 1 so switching chats paints immediately (low INP), then mount older
+    // messages above the viewport in bounded batches after each paint (0 CLS in
+    // flex-col-reverse).
+    const REVEAL_FIRST_CHARS = 24_000;
+    const REVEAL_FIRST_ROWS = 8;
+    const REVEAL_STEP_CHARS = 180_000;
+    const REVEAL_BATCH_ROWS = 12;
+
+    let revealUntil = -1;
+    let revealBatchFrom = -1;
+    let revealLoadPages = 0;
+    let revealTick = $state(0);
+    let revealBatchPending = false;
+    let revealHandle: { raf: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
+
+    const cancelReveal = () => {
+        if (revealHandle) {
+            cancelAnimationFrame(revealHandle.raf);
+            if (revealHandle.timer) clearTimeout(revealHandle.timer);
+        }
+        revealHandle = null;
+        revealUntil = -1;
+    };
+
+    const revealBoundary = (from: number, floor: number, budget: number, maxRows: number) => {
+        const cappedFloor = Math.max(floor, from - maxRows + 1);
+        let chars = 0;
+        let i = from;
+        for (; i > cappedFloor; i--) {
+            const d = messages[i]?.data;
+            chars += typeof d === 'string' ? d.length : 0;
+            if (chars >= budget) break;
+        }
+        return i;
+    };
+
+    const scheduleReveal = (floor: number) => {
+        const handle = { raf: 0, timer: null as ReturnType<typeof setTimeout> | null };
+        revealHandle = handle;
+        handle.raf = requestAnimationFrame(() => {
+            handle.timer = setTimeout(() => {
+                if (revealHandle !== handle) return;
+                revealHandle = null;
+                const next = revealBoundary(revealUntil - 1, floor, REVEAL_STEP_CHARS, REVEAL_BATCH_ROWS);
+                revealBatchFrom = revealUntil;
+                revealUntil = next <= floor ? -1 : next;
+                if (revealUntil !== -1) scheduleReveal(floor);
+                revealBatchPending = true;
+                revealTick++;
+            }, 0);
+        });
+    };
+
     const getCurrentChatRoomId = () => {
         const charId = get(selectedCharID);
         if (charId < 0) return null;
@@ -43,7 +98,12 @@
     } = $props();
 
     let chatBody: HTMLDivElement;
-    let hashes: Set<number> = new Set();
+    let offscreenSkipper: OffscreenSkipper | null = null;
+    const ensureOffscreenSkipper = () => {
+        if (offscreenSkipper || !chatBody?.parentElement) return;
+        offscreenSkipper = createOffscreenSkipper({ scroller: chatBody.parentElement });
+    };
+
     type ChatInstance = {
         updateStreamingDisplay?: (state: {
             isOptimizedStreamingMessage: boolean
@@ -58,20 +118,39 @@
             totalPages: number
         }) => void
     }
-    let mountInstances: Map<number, ChatInstance> = new Map();
 
-    //Non-cryptographic hash function to generate a unique hash for each message
-    function hashCode(str:string):number {
-        let hash = 0;
-        for (let i = 0, len = str.length; i < len; i++) {
-            let chr = str.charCodeAt(i);
-            hash = (hash << 5) - hash + chr;
-            hash |= 0; // Convert to 32bit integer
-        }
-        if(hash == 0){
-            hash = 1; // Ensure hash is not zero
-        }
-        return hash;
+    // Stable per-index rows avoid hashing full message strings on every update.
+    type Row = {
+        element: HTMLDivElement
+        inst: ChatInstance
+        text: string
+        id: string | undefined
+        role: Message['role']
+        comment: Message['isComment']
+        disabled: Message['disabled']
+        large: boolean
+        reload: number
+        swipe: number
+        swipeCount: number
+        seen: number
+        mode: StreamingDisplayOptimizationMode
+        active: boolean
+        streaming: boolean
+        reroll: boolean
+    }
+
+    const rows = new Map<number, Row>();
+    let pass = 0;
+    let serial = 0;
+
+    const charImage = $derived(getCharImage(currentCharacter.image, 'css'));
+    const userImage = $derived(getCharImage(userIcon, 'css'));
+    const simpleChar = $derived(createSimpleCharacter(currentCharacter));
+
+    function releaseRow(row: Row) {
+        unmount(row.inst);
+        offscreenSkipper?.unobserve(row.element);
+        row.element.remove();
     }
 
     const rerollTargetState = (message: Message, isRerollTarget: boolean) => isRerollTarget ? {
@@ -89,67 +168,111 @@
     };
 
     const updateChatBody = () => {
-        if(!chatBody){
-            return
+        if (!chatBody) {
+            return;
         }
 
-        let nextHash = 0;
-        let currentHashes: Set<number> = new Set();
-        const charImage = getCharImage(currentCharacter.image, 'css')
-        const userImage = getCharImage(userIcon, 'css')
-        const simpleChar = createSimpleCharacter(currentCharacter);
-        let loadStart = messages.length - 1
-        let loadEnd = messages.length - loadPages
-        const currentChat = currentCharacter.chats?.[currentCharacter.chatPage]
+        let previous: HTMLDivElement | null = null;
+        pass++;
+        let visibleCount = 0;
+        let loadStart = messages.length - 1;
+        let loadEnd = messages.length - loadPages;
+        const currentChat = currentCharacter.chats?.[currentCharacter.chatPage];
         const configuredPerformanceMode = DBState.db.streamingDisplayOptimizationMode ?? 'off';
         const performanceMode = currentChat?.isStreaming
             ? currentChat.activeStreamingDisplayOptimizationMode ?? configuredPerformanceMode
-            : configuredPerformanceMode
+            : configuredPerformanceMode;
         const activeStreamingIndex = performanceMode !== 'off' && currentChat?.isStreaming
             ? messages.length - 1
-            : -1
+            : -1;
 
         // Find the last real (non-comment, non-disabled) char message index
         // Only show reroll if it's the actual last non-disabled message
         let lastRealCharIdx = -1;
         let lastNonDisabledIdx = -1;
         for (let i = messages.length - 1; i >= 0; i--) {
-            if (!messages[i].isComment && !messages[i].disabled) {
+            if (messages[i] && !messages[i].isComment && !messages[i].disabled) {
                 lastNonDisabledIdx = i;
                 break;
             }
         }
-        if (lastNonDisabledIdx >= 0 && messages[lastNonDisabledIdx].role === 'char') {
+        if (lastNonDisabledIdx >= 0 && messages[lastNonDisabledIdx]?.role === 'char') {
             lastRealCharIdx = lastNonDisabledIdx;
         }
 
-        if(chatFoldedStateMessageIndex.index !== -1){
-            loadStart = chatFoldedStateMessageIndex.index
-            loadEnd = Math.max(0, chatFoldedStateMessageIndex.index - loadPages)
+        if (chatFoldedStateMessageIndex.index !== -1) {
+            loadStart = chatFoldedStateMessageIndex.index;
+            loadEnd = Math.max(0, chatFoldedStateMessageIndex.index - loadPages);
         }
+        loadStart = Math.min(loadStart, messages.length - 1);
 
         const reloadPointerMap = get(ReloadChatPointer);
+        const currentChatRoomId = getCurrentChatRoomId();
+        const freshRender = rows.size === 0 || currentChatRoomId !== previousChatRoomId;
 
-        for(let i=loadStart ; i >= loadEnd; i--){
-            if(i < 0) break; // Prevent out of bounds
+        const stagedBatch = revealBatchPending;
+        revealBatchPending = false;
+        const batchFrom = revealBatchFrom;
+        const floor = Math.max(0, loadEnd);
+
+        if (revealUntil !== -1 && loadPages !== revealLoadPages) {
+            cancelReveal();
+        }
+        if (freshRender) {
+            cancelReveal();
+            if (loadStart >= floor && Number.isFinite(loadPages)) {
+                const first = untrack(() => revealBoundary(loadStart, floor, REVEAL_FIRST_CHARS, REVEAL_FIRST_ROWS));
+                if (first > floor) {
+                    revealUntil = first;
+                    revealLoadPages = loadPages;
+                    scheduleReveal(floor);
+                }
+            }
+        }
+        if (revealUntil !== -1) {
+            loadEnd = Math.max(loadEnd, revealUntil);
+        }
+
+        let charsFromNewest = 0;
+
+        for (let i = loadStart; i >= loadEnd; i--) {
+            if (i < 0) break;
             const message = messages[i];
-            const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
+            if (!message) continue;
+            const charsBefore = charsFromNewest;
+            const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
+            const isStreaming = currentChat?.isStreaming === true && i === messages.length - 1 && message.role === 'char';
+            const text = activeStreamingMessage ? untrack(() => message.data) : message.data;
+            charsFromNewest += typeof text === 'string' ? text.length : 0;
+            const messageLargePortrait = message.role === 'user'
+                ? (userIconPortrait ?? false)
+                : ((currentCharacter as character).largePortrait ?? false);
             const reloadPointer = reloadPointerMap[i] ?? 0;
             const isRerollTarget = i === lastRealCharIdx;
-            const isStreaming = currentChat?.isStreaming === true && i === messages.length - 1 && message.role === 'char';
-            const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
-            const hashMessageData = activeStreamingMessage ? '' : message.data;
-            let hashd = hashMessageData + (message.chatId ?? '') + i.toString() + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString() + (message.swipeId ?? 0).toString() + (message.swipes?.length ?? 0).toString() + isStreaming.toString();
-            const currentHash = hashCode(hashd);
-            currentHashes.add(currentHash);
-            if(!hashes.has(currentHash)){
+            const swipe = message.swipeId ?? 0;
+            const swipeCount = message.swipes?.length ?? 0;
+            visibleCount++;
+
+            const row = rows.get(i);
+            const canReuse = !!row && !freshRender
+                && row.id === message.chatId
+                && row.role === message.role
+                && row.comment === message.isComment
+                && row.large === messageLargePortrait
+                && row.disabled === message.disabled
+                && row.reload === reloadPointer
+                && row.streaming === isStreaming
+                && (activeStreamingMessage ? row.active : (row.text === text && !row.active));
+
+            if (!canReuse) {
                 const b = document.createElement('div');
-                b.setAttribute('x-hashed', currentHash.toString());
+                b.setAttribute('x-hashed', String(++serial));
                 b.classList.add('chat-message-container');
+                b.dataset.risuRow = String(i);
                 const inst = mount(Chat, {
                     target: b,
                     props: {
-                        message: message.data,
+                        message: text,
                         isLastMemory: false,
                         idx: i,
                         totalLength: messages.length,
@@ -167,59 +290,82 @@
                         disabled: message.disabled ?? false,
                         isOptimizedStreamingMessage: activeStreamingMessage,
                         streamingOptimizationMode: performanceMode,
-                        rawStreamingText: message.data,
+                        rawStreamingText: text,
                     },
-
-                })
-                mountInstances.set(currentHash, inst);
-                const nextElement = nextHash === 0 ? null : chatBody.querySelector(`[x-hashed="${nextHash}"]`);
-                if(nextElement){
-                    chatBody.insertBefore(b, nextElement?.nextSibling);
+                });
+                chatBody.insertBefore(b, previous ? previous.nextSibling : chatBody.firstChild);
+                previous = b;
+                if (row) releaseRow(row);
+                rows.set(i, {
+                    element: b,
+                    inst,
+                    text,
+                    id: message.chatId,
+                    role: message.role,
+                    comment: message.isComment,
+                    disabled: message.disabled,
+                    large: messageLargePortrait,
+                    reload: reloadPointer,
+                    swipe,
+                    swipeCount,
+                    seen: pass,
+                    mode: performanceMode,
+                    active: activeStreamingMessage,
+                    streaming: isStreaming,
+                    reroll: isRerollTarget,
+                });
+                const mountedFar = (stagedBatch && i < batchFrom) || (freshRender && charsBefore >= REVEAL_FIRST_CHARS);
+                offscreenSkipper?.observe(b, mountedFar);
+            } else {
+                // Keep DOM order consistent if newer rows were inserted ahead of this row.
+                const expectedNext = previous ? previous.nextSibling : chatBody.firstChild;
+                if (row.element !== expectedNext) {
+                    chatBody.insertBefore(row.element, expectedNext);
                 }
-                else{
-                    chatBody.prepend(b);
+                previous = row.element;
+                row.seen = pass;
+                if (activeStreamingMessage && (row.text !== text || row.mode !== performanceMode || !row.active)) {
+                    row.text = text;
+                    row.mode = performanceMode;
+                    row.active = true;
+                    row.inst.updateStreamingDisplay?.({
+                        isOptimizedStreamingMessage: true,
+                        streamingOptimizationMode: performanceMode,
+                        rawStreamingText: text,
+                    });
+                }
+                if (row.reroll !== isRerollTarget || row.swipe !== swipe || row.swipeCount !== swipeCount) {
+                    row.reroll = isRerollTarget;
+                    row.swipe = swipe;
+                    row.swipeCount = swipeCount;
+                    // A message that stopped being the reroll target must also drop its
+                    // swipe-delete control: onDeleteSwipe acts on the current last message.
+                    row.inst.updateRerollTarget?.(rerollTargetState(message, isRerollTarget));
                 }
             }
-            else{
-                const inst = mountInstances.get(currentHash)
-                inst?.updateStreamingDisplay?.({
-                    isOptimizedStreamingMessage: activeStreamingMessage,
-                    streamingOptimizationMode: performanceMode,
-                    rawStreamingText: message.data,
-                })
-                // A message that stopped being the reroll target must also drop its
-                // swipe-delete control: onDeleteSwipe acts on the current last message.
-                inst?.updateRerollTarget?.(rerollTargetState(message, isRerollTarget))
-            }
-            nextHash = currentHash;
-
         }
 
-        //@ts-expect-error Set<T> requires type arg, and Set.difference needs 'esnext' lib (polyfilled by Core-js)
-        const toRemove:Set = hashes.difference(currentHashes);
-        toRemove.forEach((hash) => {
-            const inst = mountInstances.get(hash);
-            if(inst){
-                unmount(inst);
-                mountInstances.delete(hash);
+        if (visibleCount < rows.size) {
+            for (const [index, row] of rows) {
+                if (row.seen === pass) continue;
+                releaseRow(row);
+                rows.delete(index);
             }
-            const element = chatBody.querySelector(`[x-hashed="${hash}"]`);
-            if(element){
-                chatBody.removeChild(element);
-            }
-        });
+        }
 
-        hashes = currentHashes;
+        offscreenSkipper?.setNewest(chatBody.firstElementChild);
     };
 
     onDestroy(() => {
         console.log('Unmounting Chats');
-        hashes.clear();
-        mountInstances.forEach((inst) => {
-            unmount(inst);
-        });
-        mountInstances.clear();
-    })
+        cancelReveal();
+        offscreenSkipper?.destroy();
+        offscreenSkipper = null;
+        for (const row of rows.values()) {
+            unmount(row.inst);
+        }
+        rows.clear();
+    });
 
     function checkIfAtBottom() {
         if (!chatBody || !chatBody.parentElement) return true;
@@ -232,35 +378,39 @@
     }
 
     function scrollLatestIntoChatScreen() {
-        if(!chatBody) return;
+        if (!chatBody) return;
         const element = chatBody.firstElementChild as HTMLElement | null;
         const chatScreen = chatBody.parentElement;
-        if(!element || !chatScreen) return;
+        if (!element || !chatScreen) return;
+        const release = revealMessage(element);
         scrollWithinContainer(element, chatScreen, { block: 'start', behavior: 'instant' });
+        requestAnimationFrame(() => requestAnimationFrame(release));
     }
 
     export const scrollToLatestMessage = () => {
-        if(!chatBody) return;
+        if (!chatBody) return;
         hasNewUnreadMessage = false;
         scrollLatestIntoChatScreen();
-    }
+    };
 
     let previousLength = 0;
     let previousChatRoomId: string | null = null;
 
     $effect(() => {
         void $ReloadChatPointer; // Make $effect track ReloadChatPointer changes
+        void revealTick; // Next batch of a staged fresh render
+        ensureOffscreenSkipper();
         const wasAtBottom = checkIfAtBottom();
-        updateChatBody()
+        updateChatBody();
 
         const currentChatRoomId = getCurrentChatRoomId();
         const isSameChat = currentChatRoomId === previousChatRoomId;
 
         // Only auto-scroll if it's the same chat and new messages were added
-        if(isSameChat && messages.length > previousLength){
+        if (isSameChat && messages.length > previousLength) {
             const lastMsg = messages[messages.length - 1];
-            if(lastMsg && lastMsg.role === 'char' && DBState.db.autoScrollToNewMessage){
-                if(wasAtBottom || DBState.db.alwaysScrollToNewMessage){
+            if (lastMsg && lastMsg.role === 'char' && DBState.db.autoScrollToNewMessage) {
+                if (wasAtBottom || DBState.db.alwaysScrollToNewMessage) {
                     setTimeout(() => {
                         scrollLatestIntoChatScreen();
                     }, 700);
@@ -271,7 +421,26 @@
         }
         previousLength = messages.length;
         previousChatRoomId = currentChatRoomId;
-    })
+    });
+
+    // Dedicated lightweight effect for streaming chunks so growing text never
+    // re-runs the full list reconciliation loop.
+    $effect(() => {
+        const room = currentCharacter.chats?.[currentCharacter.chatPage];
+        if (!room?.isStreaming) return;
+        const i = messages.length - 1;
+        const msg = messages[i];
+        if (msg?.role !== 'char') return;
+        const text = msg.data;
+        const row = rows.get(i);
+        if (!row?.active || row.id !== msg.chatId || row.text === text) return;
+        row.text = text;
+        row.inst.updateStreamingDisplay?.({
+            isOptimizedStreamingMessage: true,
+            streamingOptimizationMode: row.mode,
+            rawStreamingText: text,
+        });
+    });
 
 </script>
 

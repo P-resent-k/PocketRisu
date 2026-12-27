@@ -6,8 +6,9 @@ import type { character, Database } from "./storage/database.svelte";
 import { type simpleCharacterArgument } from "./parser/parser.svelte";
 import type { alertData } from "./alert";
 import { moduleUpdate } from "./process/modules";
-import { deepTouch } from "./gui/deepTouch.svelte";
+import { chunkedTouch } from "./gui/deepTouch.svelte";
 import { resetScriptCache } from "./process/scripts";
+import { clearChatBodyRenderCache } from "./parser/chatBodyRenderCache";
 import type { hubType } from "./characterCards";
 import type { PluginSafetyErrors } from "./plugins/pluginSafety";
 import { isWideShell, sidebarStateAfterResize } from "./gui/shellBreakpoint";
@@ -289,9 +290,28 @@ export const popUpEditorStore = $state({
 //Set might be more ideal, however since Svelte doesn't support reactive Sets, using array for now
 export const hotReloading = $state<string[]>([])
 
+let preserveCachesOnNextReload = false
+
+/**
+ * Trigger ReloadGUIPointer for pure chat/character/module-scope switches
+ * without wiping parsed script/body caches (whose keys already include
+ * chaId, chatId, and active module IDs).
+ */
+export function reloadGuiWithoutClearingCache(value?: number) {
+    preserveCachesOnNextReload = true
+    try {
+        ReloadGUIPointer.set(value ?? (get(ReloadGUIPointer) + 1))
+    } finally {
+        preserveCachesOnNextReload = false
+    }
+}
+
 ReloadGUIPointer.subscribe(() => {
     ReloadChatPointer.set({})
-    resetScriptCache()
+    if (!preserveCachesOnNextReload) {
+        resetScriptCache()
+        clearChatBodyRenderCache()
+    }
 })
 
 $effect.root(() => {
@@ -313,8 +333,9 @@ $effect.root(() => {
             }
         }
     })
+    const touchModules = chunkedTouch(() => DBState.db.modules, 4)
     $effect(() => {
-        try { deepTouch(DBState.db.modules) } catch (e) {
+        try { touchModules() } catch (e) {
             console.warn('[ModuleUpdate] deepTouch(modules) failed:', e)
             return
         }

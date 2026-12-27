@@ -247,7 +247,60 @@ function renderMarkdown(md:markdownit, data:string, inline = false){
     return text
 }
 
+const mdRenderCache = new Map<string, string>()
+let mdRenderCacheChars = 0
+let mdRenderCacheKey = ''
+const MD_RENDER_CACHE_MIN_INPUT = 256
+const MD_RENDER_CACHE_MAX_CHARS = 8_000_000
+
+function mdRenderSettingsKey(): string {
+    const db = DBState.db
+    return JSON.stringify([
+        !!db?.customQuotes,
+        db?.customQuotes ? (db.customQuotesData ?? null) : null,
+        !!db?.unformatQuotes,
+        !!db?.blockquoteStyling,
+        language.error,
+    ])
+}
+
 async function renderHighlightableMarkdown(data:string) {
+    if (data.length < MD_RENDER_CACHE_MIN_INPUT) {
+        return renderHighlightableMarkdownUncached(data)
+    }
+    const settingsKey = mdRenderSettingsKey()
+    if (settingsKey !== mdRenderCacheKey) {
+        mdRenderCache.clear()
+        mdRenderCacheChars = 0
+        mdRenderCacheKey = settingsKey
+    }
+    const cached = mdRenderCache.get(data)
+    if (cached !== undefined) {
+        mdRenderCache.delete(data)
+        mdRenderCache.set(data, cached)
+        return cached
+    }
+    const status = { failed: false }
+    const rendered = await renderHighlightableMarkdownUncached(data, status)
+    if (status.failed || mdRenderSettingsKey() !== settingsKey || mdRenderCacheKey !== settingsKey) {
+        return rendered
+    }
+    const size = data.length + rendered.length
+    if (size <= MD_RENDER_CACHE_MAX_CHARS / 4) {
+        if (!mdRenderCache.has(data)) {
+            mdRenderCache.set(data, rendered)
+            mdRenderCacheChars += size
+        }
+        for (const [k, v] of mdRenderCache) {
+            if (mdRenderCacheChars <= MD_RENDER_CACHE_MAX_CHARS) break
+            mdRenderCache.delete(k)
+            mdRenderCacheChars -= k.length + v.length
+        }
+    }
+    return rendered
+}
+
+async function renderHighlightableMarkdownUncached(data:string, status?: { failed: boolean }) {
     let rendered = renderMarkdown(mdHighlight, data)
     const highlightPlaceholders = rendered.match(/<pre-hljs-placeholder lang="(.+?)">(.+?)<\/pre-hljs-placeholder>/gms)
     if (!highlightPlaceholders){
@@ -441,7 +494,7 @@ async function renderHighlightableMarkdown(data:string) {
                 rendered = rendered.replace(placeholder, `<pre class="hljs" x-hl-lang="${fileExt}"><code>${highlighted}</code></pre>`)   
             }
         } catch (error) {
-            
+            if (status) status.failed = true
         }
     }
 
@@ -1184,7 +1237,7 @@ export async function parseOnboardingHTML(data:string, char:character){
 // LRU cache for DOMPurify + decodeStyle results.
 // Chat re-renders hit the same message text repeatedly; this avoids redundant DOM parsing.
 const trimCache = new Map<string, string>()
-const TRIM_CACHE_MAX = 200
+const TRIM_CACHE_MAX = 500
 
 export function trimMarkdown(data:string, { themeHiddenImages = true } = {}){
     if(!data){
@@ -1198,7 +1251,11 @@ export function trimMarkdown(data:string, { themeHiddenImages = true } = {}){
         ? JSON.stringify([colors?.darkbg, colors?.darkBorderc, colors?.textcolor2])
         : hidden ? '1|' : '0|') + data
     let cached = trimCache.get(cacheKey)
-    if (cached !== undefined) return cached
+    if (cached !== undefined) {
+        trimCache.delete(cacheKey)
+        trimCache.set(cacheKey, cached)
+        return cached
+    }
     cached = trimMarkdownUncached(data, themeImages)
     if (trimCache.size >= TRIM_CACHE_MAX) {
         // evict oldest entry

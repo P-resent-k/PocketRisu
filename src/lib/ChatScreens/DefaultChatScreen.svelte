@@ -33,6 +33,7 @@ import { isMobile } from 'src/ts/platform'
     import MainMenu from '../UI/MainMenu.svelte';
     import AssetInput from './AssetInput.svelte';
     import { scrollWithinContainer } from './scrollWithin';
+    import { revealMessage } from 'src/ts/gui/offscreenMessages';
     import { aiLawApplies, chatFoldedState, chatFoldedStateMessageIndex, downloadFile, requestImmediateSave, trackChatForSave } from 'src/ts/globalApi.svelte';
     import { runTrigger } from 'src/ts/process/triggers';
     import { v4 } from 'uuid';
@@ -195,6 +196,20 @@ import { isMobile } from 'src/ts/platform'
         e.stopPropagation()
         await attachFiles(files)
     }
+
+    // Reset loadPages back to initial window when switching to a different chat
+    // so a previously scrolled-up chat (e.g. 200 loaded messages) does not force
+    // the next chat to mount 200 rows synchronously on entry.
+    let lastLoadPagesChatKey = ''
+    $effect.pre(() => {
+        const key = draftChaId && draftChatId ? `${draftChaId}|${draftChatId}` : ''
+        if (!key || key === lastLoadPagesChatKey) return
+        const isSwitch = lastLoadPagesChatKey !== ''
+        lastLoadPagesChatKey = key
+        if (isSwitch && untrack(() => ScrollToMessageStore.value === -1)) {
+            loadPages = getInitialChatLoadPages(DBState.db)
+        }
+    })
 
     // Load on chat enter (keyed by id, so no wait for hydration); flush the
     // latest text for the chat being left on switch / unmount.
@@ -389,44 +404,49 @@ import { isMobile } from 'src/ts/platform'
             const chatContainer = document.querySelector('.default-chat-screen') as HTMLElement | null;
             const preIndex = Math.max(0, index - 3)
             const preElement = document.querySelector(`[data-chat-index="${preIndex}"]`)
-            // Scroll within the chat container only — raw scrollIntoView climbs to
-            // documentElement and, if the root is inflated, shoves the whole page up.
-            if(chatContainer && preElement){
-                scrollWithinContainer(preElement as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
-            } else if(chatContainer && element){
-                scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
-            }
-            await sleep(50)
+            const releaseReveal = element ? revealMessage(element) : () => {}
+            try {
+                // Scroll within the chat container only — raw scrollIntoView climbs to
+                // documentElement and, if the root is inflated, shoves the whole page up.
+                if(chatContainer && preElement){
+                    scrollWithinContainer(preElement as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
+                } else if(chatContainer && element){
+                    scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
+                }
+                await sleep(50)
 
-            if(element){
-                // Wait for images to load to prevent layout shift
-                if(chatContainer) {
-                    const images = Array.from(chatContainer.querySelectorAll('img'));
-                    const promises = images.map(img => {
-                        if (img.complete) return Promise.resolve();
-                        return new Promise(resolve => {
-                            img.onload = () => resolve(null);
-                            img.onerror = () => resolve(null);
+                if(element){
+                    // Wait for images to load to prevent layout shift
+                    if(chatContainer) {
+                        const images = Array.from(chatContainer.querySelectorAll('img'));
+                        const promises = images.map(img => {
+                            if (img.complete) return Promise.resolve();
+                            return new Promise(resolve => {
+                                img.onload = () => resolve(null);
+                                img.onerror = () => resolve(null);
+                            });
                         });
-                    });
-                    // Wait for all images or timeout after 4 seconds
-                    await Promise.race([
-                        Promise.all(promises),
-                        sleep(4000)
-                    ]);
-                }
+                        // Wait for all images or timeout after 4 seconds
+                        await Promise.race([
+                            Promise.all(promises),
+                            sleep(4000)
+                        ]);
+                    }
 
-                if(chatContainer){
-                    scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
-                    // Small delay and scroll again to ensure position is correct after any final layout adjustments
-                    await sleep(50)
-                    scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
-                }
+                    if(chatContainer){
+                        scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
+                        // Small delay and scroll again to ensure position is correct after any final layout adjustments
+                        await sleep(50)
+                        scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
+                    }
 
-                element.classList.add('ring-2', 'ring-blue-500')
-                setTimeout(() => {
-                    element.classList.remove('ring-2', 'ring-blue-500')
-                }, 2000)
+                    element.classList.add('ring-2', 'ring-blue-500')
+                    setTimeout(() => {
+                        element.classList.remove('ring-2', 'ring-blue-500')
+                    }, 2000)
+                }
+            } finally {
+                requestAnimationFrame(() => requestAnimationFrame(releaseReveal))
             }
         } finally {
             isScrollingToMessage = false

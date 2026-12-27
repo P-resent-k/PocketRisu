@@ -17,6 +17,7 @@ import { getModuleRegexScripts } from "../process/modules"
 import { getNodetextToSentence, sleep } from "../util"
 import { processScriptFull } from "../process/scripts"
 import { playNotificationSound } from '../notificationSound'
+import { clearChatBodyRenderCache } from "../parser/chatBodyRenderCache"
 
 let cache={
     origin: [''],
@@ -652,6 +653,7 @@ export async function clearLLMCache(): Promise<void> {
     llmTranslateCache.clear()
     llmTranslateMissCache.clear()
     llmEmptyReplies.clear()
+    clearChatBodyRenderCache()
     await clearPersistentPrefix(llmTranslateCachePrefix)
 }
 
@@ -686,6 +688,7 @@ export async function setLLMCache(key:string, value:string):Promise<void>{
     if(isUsableTranslation(value)) llmEmptyReplies.delete(key)
     else llmEmptyReplies.add(key)
     llmTranslateCache.set(key, value)
+    clearChatBodyRenderCache()
     await setPersistentLLMCache(key, value)
 }
 
