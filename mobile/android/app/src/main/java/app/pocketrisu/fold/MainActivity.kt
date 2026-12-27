@@ -128,6 +128,10 @@ class MainActivity : ComponentActivity() {
             }
         )
 
+        // Kick off WebView navigation immediately from synchronous boot cache before Compose
+        // composition and async DataStore I/O complete (FGS startup remains gated on DataStore).
+        webController.preloadFromBootCache()
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !viewModel.notifier.hasNotificationPermission()
         ) {

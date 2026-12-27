@@ -792,8 +792,15 @@ export class NodeStorage{
         this._lastDbWriteDiagnostics = null
         return diagnostics
     }
-    /** saveDeadline: a read of the autosave cycle, cut off like the save requests (SAVE_RESPONSE_BASE_MS). */
-    async getItem(key:string, options?: { saveDeadline?: boolean }):Promise<Buffer> {
+    private batchReadSupported = true
+    private batchReadQueue: Array<{ key: string; resolve: (val: Buffer | null) => void; reject: (err: unknown) => void }> = []
+    private batchReadTimer: ReturnType<typeof setTimeout> | null = null
+
+    private isBatchableKey(key: string): boolean {
+        return key.startsWith('plugin-storage/') || key.startsWith('cache/')
+    }
+
+    private async getItemDirect(key: string, options?: { saveDeadline?: boolean }): Promise<Buffer> {
         const headers: Record<string, string> = {
             'file-path': Buffer.from(key, 'utf-8').toString('hex')
         }
@@ -820,6 +827,116 @@ export class NodeStorage{
         }
 
         return data
+    }
+
+    private flushBatchReadQueue(): void {
+        if (this.batchReadTimer !== null) {
+            clearTimeout(this.batchReadTimer)
+            this.batchReadTimer = null
+        }
+        const batch = this.batchReadQueue.splice(0, 64)
+        if (batch.length === 0) return
+        if (this.batchReadQueue.length > 0) {
+            this.batchReadTimer = setTimeout(() => this.flushBatchReadQueue(), 0)
+        }
+        const uniqueKeys = [...new Set(batch.map((entry) => entry.key))]
+        if (uniqueKeys.length === 1) {
+            const key = uniqueKeys[0]
+            this.getItemDirect(key).then(
+                (val) => batch.forEach((entry) => entry.resolve(val)),
+                (err) => batch.forEach((entry) => entry.reject(err))
+            )
+            return
+        }
+        this.getItemsBatch(uniqueKeys).then(
+            (results) => {
+                for (const entry of batch) {
+                    entry.resolve(results.get(entry.key) ?? null)
+                }
+            },
+            (err) => {
+                for (const entry of batch) {
+                    entry.reject(err)
+                }
+            }
+        )
+    }
+
+    /** Batch-read plugin-storage/ and cache/ keys in one round-trip, with automatic 404/405 fallback. */
+    async getItemsBatch(keys: string[]): Promise<Map<string, Buffer | null>> {
+        const result = new Map<string, Buffer | null>()
+        const uniqueKeys = [...new Set(keys.filter((k) => typeof k === 'string' && this.isBatchableKey(k)))]
+        if (uniqueKeys.length === 0) return result
+
+        const readIndividually = async (targetKeys: string[]) => {
+            const CONCURRENCY = 6
+            for (let i = 0; i < targetKeys.length; i += CONCURRENCY) {
+                const slice = targetKeys.slice(i, i + CONCURRENCY)
+                const values = await Promise.all(slice.map((k) => this.getItemDirect(k)))
+                slice.forEach((k, idx) => result.set(k, values[idx] ?? null))
+            }
+        }
+
+        if (!this.batchReadSupported) {
+            await readIndividually(uniqueKeys)
+            return result
+        }
+
+        const CHUNK_SIZE = 200
+        for (let i = 0; i < uniqueKeys.length; i += CHUNK_SIZE) {
+            const chunk = uniqueKeys.slice(i, i + CHUNK_SIZE)
+            const keyToHex = new Map<string, string>()
+            const paths: string[] = []
+            for (const k of chunk) {
+                const hex = Buffer.from(k, 'utf-8').toString('hex')
+                keyToHex.set(k, hex)
+                paths.push(hex)
+            }
+            const da = await this.authFetch('/api/read/batch', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ paths }),
+            })
+            if (da.status === 404 || da.status === 405) {
+                this.batchReadSupported = false
+                await readIndividually(uniqueKeys.slice(i))
+                return result
+            }
+            if (da.status < 200 || da.status >= 300) {
+                throw await this.storageRequestError('getItemsBatch', da)
+            }
+            const payload = await da.json()
+            const items = payload?.items && typeof payload.items === 'object' ? payload.items : {}
+            const omitted: string[] = []
+            for (const k of chunk) {
+                const hex = keyToHex.get(k)!
+                if (!Object.prototype.hasOwnProperty.call(items, hex)) {
+                    omitted.push(k)
+                    continue
+                }
+                const encoded = items[hex]
+                result.set(k, typeof encoded === 'string' && encoded.length > 0 ? Buffer.from(encoded, 'base64') : null)
+            }
+            if (omitted.length > 0) {
+                await readIndividually(omitted)
+            }
+        }
+        return result
+    }
+
+    /** saveDeadline: a read of the autosave cycle, cut off like the save requests (SAVE_RESPONSE_BASE_MS). */
+    async getItem(key:string, options?: { saveDeadline?: boolean }):Promise<Buffer> {
+        if (!options?.saveDeadline && this.batchReadSupported && this.isBatchableKey(key)) {
+            return await new Promise<Buffer | null>((resolve, reject) => {
+                this.batchReadQueue.push({ key, resolve, reject })
+                if (this.batchReadQueue.length >= 64) {
+                    this.flushBatchReadQueue()
+                } else if (this.batchReadTimer === null) {
+                    this.batchReadTimer = setTimeout(() => this.flushBatchReadQueue(), 8)
+                }
+            })
+        }
+        return await this.getItemDirect(key, options)
     }
     async keys(prefix: string = ''):Promise<string[]>{
         const headers: Record<string, string> = {

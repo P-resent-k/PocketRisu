@@ -28,6 +28,9 @@ import { encodeStorageKeyComponent } from "../storage/persistentKv";
 
 const KV_PREFIX = "plugin-storage/";
 const DEFAULT_CACHE_CAP = 64 * 1024 * 1024;
+const WARM_MAX_KEY_BYTES = 256 * 1024;
+const WARM_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+const WARM_MAX_KEYS = 200;
 const SYNC_WRITE_ATTEMPTS = 3;
 const SYNC_WRITE_BACKOFF_MS = 500;
 const INDEX_STALE_MS = 30_000;
@@ -90,6 +93,9 @@ let refreshing: Promise<void> | null = null;
 // Keys whose stored value did not parse. They stay in the server index, so
 // without this the preload top-up would re-fetch them on every refresh.
 let unparseable = new Set<string>();
+let warmPromise: Promise<void> | null = null;
+let warmKeysInFlight = new Set<string>();
+let inflightReads = new Map<string, Promise<any | null>>();
 
 // Per-key write ordering: ONE mechanism for the async and the sync API.
 // Every write becomes an intent appended to the key's FIFO; a single worker
@@ -182,6 +188,52 @@ async function fetchIndex() {
     }
     index = next;
     indexFetchedAt = Date.now();
+    maybeWarmSmallKeys();
+}
+
+// Non-blocking boot warm-up for small plugin-storage keys (<= 256 KiB each,
+// <= 4 MiB total). Eliminates 90+ sequential /api/read round-trips when V3
+// plugins boot while keeping large blobs strictly on-demand (preserving mobile
+// memory limits).
+function maybeWarmSmallKeys() {
+    if (preloaded || warmPromise) return;
+    if (typeof (forageStorage as any)?.getItemsBatch !== "function") return;
+    const candidates: Array<{ key: string; kvKey: string }> = [];
+    let budget = 0;
+    for (const [k, size] of index) {
+        if (candidates.length >= WARM_MAX_KEYS) break;
+        if (size <= 0 || size > WARM_MAX_KEY_BYTES) continue;
+        if (budget + size > WARM_MAX_TOTAL_BYTES) continue;
+        if (cache.has(k) || tombstones.has(k) || unparseable.has(k) || pendingOp(k)) continue;
+        candidates.push({ key: k, kvKey: kvKeyFor(k) });
+        budget += size;
+    }
+    if (candidates.length < 2) return;
+    const trackedKeys = new Set(candidates.map((c) => c.key));
+    warmKeysInFlight = trackedKeys;
+    warmPromise = (forageStorage as any).getItemsBatch(candidates.map((c) => c.kvKey))
+        .then((batchMap: Map<string, Buffer | null>) => {
+            if (!batchMap) return;
+            for (const { key, kvKey } of candidates) {
+                if (pendingOp(key) || tombstones.has(key) || cache.has(key)) continue;
+                const data = batchMap.get(kvKey);
+                if (!data || data.length === 0) continue;
+                const text = decoder.decode(data);
+                try {
+                    const value = JSON.parse(text);
+                    unparseable.delete(key);
+                    index.set(key, data.length);
+                    cacheSet(key, value, data.length, contentHash(text));
+                } catch {
+                    // Leave to normal getItem error path if a caller actually reads it
+                }
+            }
+        })
+        .catch(() => {})
+        .finally(() => {
+            if (warmKeysInFlight === trackedKeys) warmKeysInFlight = new Set();
+            warmPromise = null;
+        });
 }
 
 // Fetch the index once. Safe to call repeatedly; a failed fetch is retried on
@@ -263,26 +315,49 @@ export async function getItem(key: string): Promise<any | null> {
     // other index miss is read anyway: a miss is cheap and the key may have
     // been written by another device since the index was fetched.
     if (tombstones.has(key)) return null;
-    const data = await forageStorage.getItem(kvKeyFor(key));
-    if (!data || data.length === 0) {
-        index.delete(key);
-        knownHashes.delete(key);
-        return null;
+    if (warmPromise && warmKeysInFlight.has(key)) {
+        await warmPromise;
+        const warmedPending = pendingOp(key);
+        if (warmedPending) {
+            if (warmedPending.op === "remove") return null;
+            try { return JSON.parse(decoder.decode(warmedPending.bytes)); } catch { return null; }
+        }
+        if (tombstones.has(key)) return null;
+        const warmedHit = cacheGet(key);
+        if (warmedHit) return warmedHit.value;
     }
-    let value: any;
-    const text = decoder.decode(data);
+    const existingRead = inflightReads.get(key);
+    if (existingRead) return existingRead;
+    const readPromise = (async () => {
+        const data = await forageStorage.getItem(kvKeyFor(key));
+        if (!data || data.length === 0) {
+            index.delete(key);
+            knownHashes.delete(key);
+            return null;
+        }
+        let value: any;
+        const text = decoder.decode(data);
+        try {
+            value = JSON.parse(text);
+        } catch (e) {
+            console.warn(`[pluginStorage] unparseable value for "${key}" — treating as missing`, e);
+            index.delete(key);
+            unparseable.add(key);
+            return null;
+        }
+        unparseable.delete(key);
+        index.set(key, data.length);
+        if (!pendingOp(key) && !tombstones.has(key)) {
+            cacheSet(key, value, data.length, contentHash(text));
+        }
+        return value;
+    })();
+    inflightReads.set(key, readPromise);
     try {
-        value = JSON.parse(text);
-    } catch (e) {
-        console.warn(`[pluginStorage] unparseable value for "${key}" — treating as missing`, e);
-        index.delete(key);
-        unparseable.add(key);
-        return null;
+        return await readPromise;
+    } finally {
+        if (inflightReads.get(key) === readPromise) inflightReads.delete(key);
     }
-    unparseable.delete(key);
-    index.set(key, data.length);
-    cacheSet(key, value, data.length, contentHash(text));
-    return value;
 }
 
 function performOp(key: string, op: PendingOp): Promise<void> {
@@ -586,6 +661,9 @@ export function _resetForTests() {
     preloadPromise = null;
     tombstones = new Set();
     unparseable = new Set();
+    warmPromise = null;
+    warmKeysInFlight = new Set();
+    inflightReads = new Map();
     indexFetchedAt = 0;
     refreshing = null;
     queues = new Map();

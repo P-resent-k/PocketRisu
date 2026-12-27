@@ -1,5 +1,8 @@
 package app.pocketrisu.fold
 
+import app.pocketrisu.fold.data.BootPrefCache
+import app.pocketrisu.fold.data.BootPrefSnapshot
+import app.pocketrisu.fold.data.BootPrefStore
 import app.pocketrisu.fold.model.FoldDisplayMode
 import app.pocketrisu.fold.model.GenerationStage
 import app.pocketrisu.fold.model.RisuUiState
@@ -135,5 +138,46 @@ class RisuFoldRev2Test {
         assertTrue(subframeJs.contains("__risuFoldSubframeDownload"))
         assertTrue(subframeJs.contains("RisuSubframeDownload"))
         assertTrue(subframeJs.contains("download-chunk"))
+    }
+
+    @Test
+    fun bootPrefCache_persistsValidSnapshotDeduplicatesWritesAndSanitizesBadValues() {
+        var writes = 0
+        val strings = mutableMapOf<String, String>()
+        val booleans = mutableMapOf<String, Boolean>()
+        val ints = mutableMapOf<String, Int>()
+        val store = object : BootPrefStore {
+            override fun getString(key: String): String? = strings[key]
+            override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
+                booleans[key] ?: defaultValue
+            override fun getInt(key: String, defaultValue: Int): Int = ints[key] ?: defaultValue
+            override fun save(activeServerUrl: String, desktopModeEnabled: Boolean, textZoomPercent: Int) {
+                writes++
+                strings[BootPrefCache.KEY_ACTIVE_SERVER_URL] = activeServerUrl
+                booleans[BootPrefCache.KEY_DESKTOP_MODE] = desktopModeEnabled
+                ints[BootPrefCache.KEY_TEXT_ZOOM] = textZoomPercent
+            }
+        }
+
+        val cache = BootPrefCache(store)
+        assertEquals(
+            BootPrefSnapshot(ServerUrlValidator.DEFAULT_RISU_URL, false, 100),
+            cache.read()
+        )
+
+        val custom = BootPrefSnapshot("https://example.com:8443", true, 125)
+        assertTrue(cache.writeIfChanged(custom))
+        assertEquals(1, writes)
+        // Identical write must be a no-op (zero redundant disk I/O on startup).
+        assertFalse(cache.writeIfChanged(custom))
+        assertEquals(1, writes)
+        assertEquals(custom, cache.read())
+
+        // Invalid URL and out-of-range zoom must be sanitized safely.
+        strings[BootPrefCache.KEY_ACTIVE_SERVER_URL] = "javascript:alert(1)"
+        ints[BootPrefCache.KEY_TEXT_ZOOM] = 999
+        val sanitized = cache.read()
+        assertEquals(ServerUrlValidator.DEFAULT_RISU_URL, sanitized.activeServerUrl)
+        assertEquals(140, sanitized.textZoomPercent)
     }
 }

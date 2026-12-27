@@ -1,0 +1,218 @@
+import { afterAll, describe, expect, test } from 'vitest'
+import http from 'node:http'
+import zlib from 'node:zlib'
+import { createRequire } from 'node:module'
+import { Packr } from 'msgpackr'
+import { spawnServer, type ServerHandle } from '../../test/compat/helpers/spawnServer.js'
+import { createClient } from '../../test/compat/helpers/client.js'
+
+const require = createRequire(import.meta.url)
+const utils = require('./utils.cjs') as typeof import('./utils.cjs')
+const MAGIC_RAW = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
+const packr = new Packr({ useRecords: false })
+const DB_KEY_HEX = Buffer.from('database/database.bin', 'utf-8').toString('hex')
+const hex = (s: string) => Buffer.from(s, 'utf-8').toString('hex')
+
+function encodeDb(extra: Record<string, unknown> = {}) {
+    return Buffer.concat([MAGIC_RAW, packr.encode({
+        characters: [],
+        apiType: 'openai',
+        botPresets: [],
+        botPresetsId: 0,
+        personas: [],
+        moduleIntergration: [],
+        selectedCharacter: 0,
+        pluginCustomStorage: {},
+        ...extra,
+    })])
+}
+
+interface RawHttpResult {
+    status: number
+    headers: http.IncomingHttpHeaders
+    body: Buffer
+}
+
+function rawRequest(
+    port: number,
+    method: string,
+    reqPath: string,
+    headers: Record<string, string> = {},
+    body?: Buffer | string,
+): Promise<RawHttpResult> {
+    return new Promise((resolve, reject) => {
+        const req = http.request({
+            hostname: '127.0.0.1',
+            port,
+            path: reqPath,
+            method,
+            headers,
+        }, (res) => {
+            const chunks: Buffer[] = []
+            res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)))
+            res.on('end', () => resolve({
+                status: res.statusCode ?? 0,
+                headers: res.headers,
+                body: Buffer.concat(chunks),
+            }))
+        })
+        req.on('error', reject)
+        if (body !== undefined) req.write(body)
+        req.end()
+    })
+}
+
+const servers: ServerHandle[] = []
+afterAll(async () => {
+    await Promise.allSettled(servers.map((s) => s.cleanup()))
+})
+
+async function boot() {
+    const srv = await spawnServer()
+    servers.push(srv)
+    const client = await createClient(srv.port, srv.password)
+    const loginRes = await fetch(`http://127.0.0.1:${srv.port}/api/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: srv.password }),
+    })
+    const { token } = await loginRes.json() as { token: string }
+    return { srv, client, token }
+}
+
+describe('Phase 1 server read cache and batch read', () => {
+    test('GET /api/read for database.bin serves cached pre-gzipped bytes, honors 304, and invalidates on write/patch', async () => {
+        const { srv, client, token } = await boot()
+
+        const initialWrite = await client.fetch('/api/write', {
+            method: 'POST',
+            headers: {
+                'file-path': DB_KEY_HEX,
+                'content-type': 'application/octet-stream',
+            },
+            body: encodeDb({ username: 'Alice', note: 'v1' }),
+        })
+        expect(initialWrite.status).toBe(200)
+
+        const gz1 = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'gzip, deflate',
+        })
+        expect(gz1.status).toBe(200)
+        expect(gz1.headers['content-encoding']).toBe('gzip')
+        expect(String(gz1.headers['vary'] ?? '').toLowerCase()).toContain('accept-encoding')
+        const etag1 = String(gz1.headers['x-db-etag'] ?? '')
+        expect(etag1.length).toBeGreaterThan(0)
+
+        const decodedGz1 = utils.normalizeJSON(await utils.decodeRisuSave(zlib.gunzipSync(gz1.body))) as any
+        expect(decodedGz1.username).toBe('Alice')
+
+        const gz2 = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'gzip',
+        })
+        expect(gz2.status).toBe(200)
+        expect(gz2.headers['x-db-etag']).toBe(etag1)
+        expect(gz2.body.equals(gz1.body)).toBe(true)
+
+        const rawRead = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'identity',
+        })
+        expect(rawRead.status).toBe(200)
+        expect(rawRead.headers['content-encoding']).toBeUndefined()
+        expect(rawRead.headers['x-db-etag']).toBe(etag1)
+        const decodedRaw = utils.normalizeJSON(await utils.decodeRisuSave(rawRead.body)) as any
+        expect(decodedRaw.username).toBe('Alice')
+
+        const notModified = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'if-none-match': etag1,
+            'accept-encoding': 'gzip',
+        })
+        expect(notModified.status).toBe(304)
+
+        // Mutate database via /api/patch and verify cache invalidates immediately.
+        const expectedHash = utils.calculateHash(decodedRaw).toString(16)
+        const patchRes = await client.fetch('/api/patch', {
+            method: 'POST',
+            headers: {
+                'file-path': DB_KEY_HEX,
+                'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+                expectedHash,
+                patch: [{ op: 'replace', path: '/username', value: 'Bob' }],
+            }),
+        })
+        expect(patchRes.status).toBe(200)
+
+        const gzAfterPatch = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'gzip',
+        })
+        expect(gzAfterPatch.status).toBe(200)
+        expect(gzAfterPatch.headers['content-encoding']).toBe('gzip')
+        const etag2 = String(gzAfterPatch.headers['x-db-etag'] ?? '')
+        expect(etag2).not.toBe(etag1)
+        const decodedAfterPatch = utils.normalizeJSON(await utils.decodeRisuSave(zlib.gunzipSync(gzAfterPatch.body))) as any
+        expect(decodedAfterPatch.username).toBe('Bob')
+    })
+
+    test('POST /api/read/batch enforces auth and prefix scoping, returns base64 + null for missing', async () => {
+        const { srv, client } = await boot()
+
+        const unauth = await fetch(`http://127.0.0.1:${srv.port}/api/read/batch`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ paths: [hex('plugin-storage/a')] }),
+        })
+        // PocketRisu checkAuth rejects missing/invalid auth with 400 (or 401/403).
+        expect([400, 401, 403]).toContain(unauth.status)
+
+        const k1 = 'plugin-storage/alpha'
+        const k2 = 'cache/item-1'
+        const kMissing = 'plugin-storage/missing'
+        for (const [k, v] of [[k1, '{"v":1}'], [k2, 'hello-cache']] as const) {
+            const w = await client.fetch('/api/write', {
+                method: 'POST',
+                headers: { 'file-path': hex(k), 'content-type': 'application/octet-stream' },
+                body: Buffer.from(v, 'utf-8'),
+            })
+            expect(w.status).toBe(200)
+        }
+
+        // Disallowed prefixes and malformed payloads must be rejected with 400.
+        for (const badBody of [
+            { paths: [] },
+            { paths: [123] },
+            { paths: ['not-hex!'] },
+            { paths: [DB_KEY_HEX] },
+            { paths: [hex('assets/secret.png')] },
+        ]) {
+            const badRes = await client.fetch('/api/read/batch', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(badBody),
+            })
+            expect(badRes.status).toBe(400)
+        }
+
+        const okRes = await client.fetch('/api/read/batch', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ paths: [hex(k1), hex(k2), hex(kMissing), hex(k1)] }),
+        })
+        expect(okRes.status).toBe(200)
+        const payload = await okRes.json() as { items: Record<string, string | null>; truncated: boolean }
+        expect(payload.truncated).toBe(false)
+        expect(Buffer.from(payload.items[hex(k1)]!, 'base64').toString('utf-8')).toBe('{"v":1}')
+        expect(Buffer.from(payload.items[hex(k2)]!, 'base64').toString('utf-8')).toBe('hello-cache')
+        expect(payload.items[hex(kMissing)]).toBeNull()
+    })
+})

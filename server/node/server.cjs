@@ -180,12 +180,43 @@ const databasePatchHashCache = createPatchHashCache(calculateHash);
 // ETag for database.bin
 let dbEtag = null;
 
+// Reference-keyed cache for the stripped client database.bin response (raw msgpack,
+// MD5 ETag, and pre-gzipped bytes). Any mutation that swaps or invalidates
+// dbCache[DB_HEX_KEY] automatically misses because dbRef !== dbObj.
+let encodedDbSnapshot = null;
+
+function invalidateEncodedDbSnapshot() {
+    encodedDbSnapshot = null;
+}
+
+function getEncodedClientDbSnapshot(databaseObject) {
+    if (encodedDbSnapshot && encodedDbSnapshot.dbRef === databaseObject) {
+        return encodedDbSnapshot;
+    }
+    const raw = Buffer.from(encodeRisuSaveLegacy(databaseObject));
+    const etag = computeBufferEtag(raw);
+    encodedDbSnapshot = { dbRef: databaseObject, raw, etag, gzip: null };
+    return encodedDbSnapshot;
+}
+
+function getEncodedClientDbGzip(snapshot) {
+    if (!snapshot.gzip) {
+        snapshot.gzip = zlib.gzipSync(snapshot.raw, { level: 6 });
+    }
+    return snapshot.gzip;
+}
+
+function clientAcceptsGzip(req) {
+    const ae = req.headers['accept-encoding'];
+    return typeof ae === 'string' && /(?:^|[,\s])gzip(?:$|[;,\s])/i.test(ae);
+}
+
 function computeBufferEtag(buffer) {
     return nodeCrypto.createHash('md5').update(buffer).digest('hex');
 }
 
 function computeDatabaseEtagFromObject(databaseObject) {
-    return computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(databaseObject)));
+    return getEncodedClientDbSnapshot(databaseObject).etag;
 }
 
 // Per-root-key and per-character hashes of a client-view database, in the
@@ -649,6 +680,7 @@ async function loadDbCacheIfMissing({ createBackup = false } = {}) {
 
 function invalidateDbCache() {
     delete dbCache[DB_HEX_KEY];
+    invalidateEncodedDbSnapshot();
     fullChatStore = null;
     databaseSaveKV = new Map();
     pendingActivations.clear();
@@ -1331,6 +1363,7 @@ async function persistDbCacheWithChats(filePath, decodedKey) {
             );
             recordPersistFailure(err, 'persistDbCacheWithChats:stub-flag-loss');
             delete dbCache[filePath];
+            invalidateEncodedDbSnapshot();
             throw err;
         }
         // A character that came back from the archive without its chats
@@ -1346,6 +1379,7 @@ async function persistDbCacheWithChats(filePath, decodedKey) {
                 const err = new Error(`persist aborted: a deactivated character's archive row is unreadable — ${error?.message || error}`);
                 recordPersistFailure(err, 'persistDbCacheWithChats:archive-unreadable');
                 delete dbCache[filePath];
+                invalidateEncodedDbSnapshot();
                 throw err;
             }
         }
@@ -4951,6 +4985,7 @@ app.get('/api/read', async (req, res, next) => {
             // Strip chat payloads and asset manifests from database.bin — the
             // client gets stubs and descriptors only.
             if (key === 'database/database.bin') {
+                let snapshot;
                 try {
                     // Cold load runs under the storage queue so it cannot
                     // race a cold /api/patch (see loadDbCacheIfMissing). A
@@ -4959,24 +4994,87 @@ app.get('/api/read', async (req, res, next) => {
                     if (!dbCache[filePath]) {
                         await queueStorageOperation(() => loadDbCacheIfMissing({ createBackup: true }));
                     }
-                    value = Buffer.from(encodeRisuSaveLegacy(dbCache[filePath]));
+                    snapshot = getEncodedClientDbSnapshot(dbCache[filePath]);
                 } catch (e) {
                     // Log the Error itself (not just e.message) so logger.*
                     // tags it and the Express middleware won't re-log after next().
                     logger.error('[Read] Failed to strip chats from database.bin', e);
                     return next(e);
                 }
-                dbEtag = computeBufferEtag(value);
+                dbEtag = snapshot.etag;
                 if (req.headers['if-none-match'] === dbEtag) {
                     return res.status(304).end();
                 }
                 res.setHeader('x-db-etag', dbEtag);
+                res.setHeader('Content-Type', 'application/octet-stream');
+                if (clientAcceptsGzip(req)) {
+                    const gz = getEncodedClientDbGzip(snapshot);
+                    res.setHeader('Content-Encoding', 'gzip');
+                    res.setHeader('Vary', 'Accept-Encoding');
+                    res.setHeader('Content-Length', String(gz.length));
+                    return res.end(gz);
+                }
+                return res.send(snapshot.raw);
             }
             res.setHeader('Content-Type', 'application/octet-stream');
             res.send(value);
         }
     } catch (error) {
         logger.error('[Read] Failed to read stored data', error);
+        next(error);
+    }
+});
+
+// Batch read endpoint strictly scoped to plugin-storage/ and cache/ keys so
+// V3 plugins booting with dozens of small keys avoid 90+ sequential round-trips.
+const BATCH_READ_MAX_PATHS = 256;
+const BATCH_READ_MAX_BYTES = 16 * 1024 * 1024;
+app.post('/api/read/batch', async (req, res, next) => {
+    if (!await checkAuth(req, res)) {
+        return;
+    }
+    const rawPaths = req.body?.paths;
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0 || rawPaths.length > BATCH_READ_MAX_PATHS) {
+        return res.status(400).json({ error: `paths must be an array of 1-${BATCH_READ_MAX_PATHS} hex keys` });
+    }
+    try {
+        const items = Object.create(null);
+        let totalBytes = 0;
+        let truncated = false;
+        const seen = new Set();
+        for (const rawPath of rawPaths) {
+            if (typeof rawPath !== 'string') {
+                return res.status(400).json({ error: 'Invalid Path' });
+            }
+            const filePath = normalizeFilePathHeader(rawPath);
+            if (!filePath || !isHex(filePath)) {
+                return res.status(400).json({ error: 'Invalid Path' });
+            }
+            const decodedKey = Buffer.from(filePath, 'hex').toString('utf-8');
+            if (!decodedKey.startsWith('plugin-storage/') && !decodedKey.startsWith('cache/')) {
+                return res.status(400).json({ error: 'Batch read only supports plugin-storage/ and cache/ keys' });
+            }
+            if (seen.has(filePath)) continue;
+            seen.add(filePath);
+            const value = kvGet(decodedKey);
+            if (value === null || value.length === 0) {
+                items[filePath] = null;
+                continue;
+            }
+            if (totalBytes + value.length > BATCH_READ_MAX_BYTES && totalBytes > 0) {
+                truncated = true;
+                continue;
+            }
+            if (value.length > BATCH_READ_MAX_BYTES) {
+                truncated = true;
+                continue;
+            }
+            totalBytes += value.length;
+            items[filePath] = Buffer.from(value).toString('base64');
+        }
+        res.json({ items, truncated });
+    } catch (error) {
+        logger.error('[ReadBatch] Failed to batch-read stored data', error);
         next(error);
     }
 });
@@ -5208,7 +5306,7 @@ app.post('/api/write', async (req, res, next) => {
                 // not slip through that window, so derive it from the current
                 // client view when the writer sent a precondition.
                 if (ifMatch && !dbEtag && (await loadDbCacheIfMissing())) {
-                    dbEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[DB_HEX_KEY])));
+                    dbEtag = getEncodedClientDbSnapshot(dbCache[DB_HEX_KEY]).etag;
                 }
                 if (ifMatch && dbEtag && ifMatch !== dbEtag) {
                     res.status(409).send({
@@ -5392,6 +5490,7 @@ app.post('/api/write', async (req, res, next) => {
                     dbCache[DB_HEX_KEY] = persistedView;
                 } else {
                     delete dbCache[DB_HEX_KEY];
+                    invalidateEncodedDbSnapshot();
                 }
                 archiveStatsCache.clear();
                 if (saveTimers[DB_HEX_KEY]) {
@@ -5509,7 +5608,7 @@ app.post('/api/patch', async (req, res, next) => {
                 );
                 let currentEtag;
                 try {
-                    currentEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[filePath])));
+                    currentEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
                     dbEtag = currentEtag;
                 } catch {}
                 res.status(409).send({
@@ -5530,7 +5629,7 @@ app.post('/api/patch', async (req, res, next) => {
                     logger.warn(`[Patch] Rejected ${partition.rejected.length} plugin-storage op(s) (client must full-write): ${sample}`);
                     let currentEtag;
                     try {
-                        currentEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[filePath])));
+                        currentEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
                         dbEtag = currentEtag;
                     } catch {}
                     res.status(409).send({
@@ -5564,7 +5663,7 @@ app.post('/api/patch', async (req, res, next) => {
                 if (decodedKey === 'database/database.bin') {
                     // Encode failure must not upgrade this 409 into a 500.
                     try {
-                        currentEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[filePath])));
+                        currentEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
                         dbEtag = currentEtag;
                     } catch {}
                     try {
@@ -5617,7 +5716,7 @@ app.post('/api/patch', async (req, res, next) => {
             if (Array.isArray(patch) && patch.length === 0) {
                 applyPluginKvOps();
                 if (pluginKvOps.length > 0 && decodedKey === 'database/database.bin') {
-                    dbEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[filePath])));
+                    dbEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
                 }
                 const emptyPayload = {
                     success: true,
@@ -5672,7 +5771,7 @@ app.post('/api/patch', async (req, res, next) => {
                     logger.warn(`[Patch] Rejected: ${manifestLosses.length} owner(s) would lose their asset manifest: ${sample}`);
                     let currentEtag;
                     try {
-                        currentEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[filePath])));
+                        currentEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
                         dbEtag = currentEtag;
                     } catch {}
                     res.status(409).send({
@@ -5695,7 +5794,7 @@ app.post('/api/patch', async (req, res, next) => {
                     logger.warn(`[Patch] Rejected: ${archiveConflict}`);
                     let currentEtag;
                     try {
-                        currentEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[filePath])));
+                        currentEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
                         dbEtag = currentEtag;
                     } catch {}
                     res.status(409).send({
@@ -5751,7 +5850,7 @@ app.post('/api/patch', async (req, res, next) => {
             // Update ETag after successful patch (based on stripped version)
             patchStage = 'etag';
             if (decodedKey === 'database/database.bin') {
-                dbEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(dbCache[filePath])));
+                dbEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
             }
             timings.etagMs = lap();
             timings.totalMs = Math.round(performance.now() - patchStartedAt);
@@ -5888,7 +5987,7 @@ app.patch('/api/asset-manifests/owner/:kind/:ownerId', async (req, res, next) =>
             // The client view changed, so a full write carrying the
             // pre-edit etag must conflict instead of reconciling its stale
             // inline asset list over this manifest revision.
-            dbEtag = computeBufferEtag(Buffer.from(encodeRisuSaveLegacy(nextDatabase)));
+            dbEtag = getEncodedClientDbSnapshot(nextDatabase).etag;
             scheduleDatabasePersist('asset-manifest');
             return enriched;
         });

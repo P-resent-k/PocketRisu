@@ -34,6 +34,20 @@ class RisuPreferencesRepository(private val context: Context) {
         private const val CURRENT_SCHEMA_VERSION = 3
     }
 
+    private val bootPrefCache = BootPrefCache.fromContext(context)
+
+    fun readBootCache(): BootPrefSnapshot = bootPrefCache.read()
+
+    fun syncBootCache(prefs: RisuUserPreferences) {
+        bootPrefCache.writeIfChanged(
+            BootPrefSnapshot(
+                activeServerUrl = prefs.activeServerUrl,
+                desktopModeEnabled = prefs.desktopModeEnabled,
+                textZoomPercent = prefs.textZoomPercent
+            )
+        )
+    }
+
     private object Keys {
         val SCHEMA_VERSION = intPreferencesKey("schema_version")
         val ACTIVE_SERVER_URL = stringPreferencesKey("active_server_url")
@@ -135,6 +149,7 @@ class RisuPreferencesRepository(private val context: Context) {
                 prefs[Keys.ACTIVE_SERVER_URL] = ServerUrlValidator.DEFAULT_RISU_URL
                 prefs[Keys.SERVER_PROFILES_JSON] = encodeProfiles(ServerUrlValidator.DEFAULT_PROFILES)
             }
+            bootPrefCache.writeIfChanged(BootPrefSnapshot())
         }
     }
 
@@ -142,6 +157,8 @@ class RisuPreferencesRepository(private val context: Context) {
         context.risuDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_SERVER_URL] = url
         }
+        val current = bootPrefCache.read()
+        bootPrefCache.writeIfChanged(current.copy(activeServerUrl = url))
     }
 
     suspend fun addOrUpdateServerProfile(name: String, normalizedUrl: String): ServerProfile {
@@ -163,10 +180,13 @@ class RisuPreferencesRepository(private val context: Context) {
             prefs[Keys.SERVER_PROFILES_JSON] = encodeProfiles(current)
             prefs[Keys.ACTIVE_SERVER_URL] = normalizedUrl
         }
+        val cached = bootPrefCache.read()
+        bootPrefCache.writeIfChanged(cached.copy(activeServerUrl = normalizedUrl))
         return created
     }
 
     suspend fun removeServerProfile(profileId: String) {
+        var nextActiveUrl: String? = null
         context.risuDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[Keys.SERVER_PROFILES_JSON])
             if (current.size <= 1) return@edit
@@ -176,8 +196,13 @@ class RisuPreferencesRepository(private val context: Context) {
             prefs[Keys.SERVER_PROFILES_JSON] = encodeProfiles(remaining)
             val active = prefs[Keys.ACTIVE_SERVER_URL]
             if (remaining.none { it.url.equals(active, ignoreCase = true) }) {
+                nextActiveUrl = remaining.first().url
                 prefs[Keys.ACTIVE_SERVER_URL] = remaining.first().url
             }
+        }
+        nextActiveUrl?.let { url ->
+            val cached = bootPrefCache.read()
+            bootPrefCache.writeIfChanged(cached.copy(activeServerUrl = url))
         }
     }
 
@@ -199,6 +224,8 @@ class RisuPreferencesRepository(private val context: Context) {
 
     suspend fun setDesktopModeEnabled(enabled: Boolean) {
         context.risuDataStore.edit { it[Keys.DESKTOP_MODE] = enabled }
+        val cached = bootPrefCache.read()
+        bootPrefCache.writeIfChanged(cached.copy(desktopModeEnabled = enabled))
     }
 
     suspend fun setRailExpandedOnUnfold(expanded: Boolean) {
@@ -206,7 +233,10 @@ class RisuPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setTextZoomPercent(zoom: Int) {
-        context.risuDataStore.edit { it[Keys.TEXT_ZOOM] = zoom.coerceIn(80, 140) }
+        val clamped = zoom.coerceIn(80, 140)
+        context.risuDataStore.edit { it[Keys.TEXT_ZOOM] = clamped }
+        val cached = bootPrefCache.read()
+        bootPrefCache.writeIfChanged(cached.copy(textZoomPercent = clamped))
     }
 
     suspend fun setLiveTemplate(template: LiveNotificationTemplate) {

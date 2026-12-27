@@ -30,6 +30,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.pocketrisu.fold.BuildConfig
+import app.pocketrisu.fold.data.BootPrefSnapshot
 import app.pocketrisu.fold.model.ServerUrlValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class RisuWebViewController(
     applicationContext: Context,
+    initialBootPrefs: BootPrefSnapshot = BootPrefSnapshot(),
     private val bridgeCallbacks: RisuBridgeCallbacks,
     private val onPageStarted: (String) -> Unit,
     private val onProgressChanged: (progress: Int, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
@@ -77,10 +79,11 @@ class RisuWebViewController(
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
     private var hasLoadedInitialUrl: Boolean = false
-    private var appliedDesktopMode: Boolean = false
-    private var appliedTextZoom: Int = 100
+    private var appliedDesktopMode: Boolean = initialBootPrefs.desktopModeEnabled
+    private var appliedTextZoom: Int = initialBootPrefs.textZoomPercent.coerceIn(80, 140)
     private var keepAliveActiveState: Boolean = true
-    private var activeServerUrl: String = ServerUrlValidator.DEFAULT_RISU_URL
+    private var activeServerUrl: String = initialBootPrefs.activeServerUrl
+        .ifBlank { ServerUrlValidator.DEFAULT_RISU_URL }
     private var registeredOrigin: String? = null
     private var mainScriptHandler: ScriptHandler? = null
     private var subframeScriptHandler: ScriptHandler? = null
@@ -490,6 +493,17 @@ class RisuWebViewController(
         }
         (keepAliveWebView.parent as? ViewGroup)?.removeView(keepAliveWebView)
         return keepAliveWebView
+    }
+
+    /**
+     * Starts loading the cached active server URL immediately during MainActivity.onCreate()
+     * before Jetpack Compose and async DataStore finish initializing. Idempotent across
+     * configuration changes (fold/unfold, rotation).
+     */
+    fun preloadFromBootCache() {
+        if (hasLoadedInitialUrl || rendererDead) return
+        hasLoadedInitialUrl = true
+        keepAliveWebView.loadUrl(activeServerUrl)
     }
 
     fun applyPreferencesAndEnsureLoaded(

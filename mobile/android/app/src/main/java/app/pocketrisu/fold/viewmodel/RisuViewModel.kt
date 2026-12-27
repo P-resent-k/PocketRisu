@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.pocketrisu.fold.BuildConfig
 import app.pocketrisu.fold.R
+import app.pocketrisu.fold.data.BootPrefSnapshot
 import app.pocketrisu.fold.data.RisuPreferencesRepository
 import app.pocketrisu.fold.model.GenerationStage
 import app.pocketrisu.fold.model.LiveNotificationTemplate
@@ -48,12 +49,14 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
 
     private val appContext = application.applicationContext
     private val preferencesRepository = RisuPreferencesRepository(appContext)
+    private val initialBootPrefs: BootPrefSnapshot = preferencesRepository.readBootCache()
     val notifier = NowBarLiveNotifier(appContext)
 
     private var _webController: RisuWebViewController? = null
     val webController: RisuWebViewController
         get() = _webController ?: RisuWebViewController(
             applicationContext = appContext,
+            initialBootPrefs = initialBootPrefs,
             bridgeCallbacks = this,
             onPageStarted = ::onPageStarted,
             onProgressChanged = ::onProgressChanged,
@@ -70,6 +73,11 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
 
     private val _uiState = MutableStateFlow(
         RisuUiState(
+            preferences = RisuUserPreferences(
+                activeServerUrl = initialBootPrefs.activeServerUrl,
+                desktopModeEnabled = initialBootPrefs.desktopModeEnabled,
+                textZoomPercent = initialBootPrefs.textZoomPercent
+            ),
             hasNotificationPermission = notifier.hasNotificationPermission(),
             hasAudioPermission = notifier.hasAudioPermission(),
             isBatteryOptimizationIgnored = notifier.isBatteryOptimizationIgnored(),
@@ -97,6 +105,7 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
         viewModelScope.launch {
             preferencesRepository.ensureSchemaMigrated()
             preferencesRepository.preferencesFlow.collect { prefs ->
+                preferencesRepository.syncBootCache(prefs)
                 _uiState.update { current ->
                     val nextLiveStatus = when {
                         !prefs.keepAliveEnabled && current.liveStatus == SessionLiveStatus.CONNECTED ->

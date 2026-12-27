@@ -38,19 +38,24 @@
 <div class="w-full flex-1 overflow-y-auto bg-bgcolor relative">
     <!-- Guard on selectedCharID: deleting the character from inside these panels
          leaves $MobileSideBar set, which used to keep CharConfig/SideChatList
-         mounted against characters[-1]. Fall through to the home screen instead. -->
-    {#if $MobileSideBar > 0 && $selectedCharID !== -1}
-        <div class="w-full flex flex-col p-2 mt-2 h-full">
-            {#if $MobileSideBar === 1}
-                <SideChatList bind:chara={DBState.db.characters[$selectedCharID]} />
-            {:else if $MobileSideBar === 2}
-                <CharConfig />
-            {:else if $MobileSideBar === 3}
-                <DevTool />
-            {/if}
+         mounted against characters[-1]. Fall through to the home screen instead.
+         Keep ChatScreen mounted while browsing side panels so returning to chat
+         avoids tearing down and re-parsing the entire message DOM. -->
+    {#if $selectedCharID !== -1}
+        <div class="w-full h-full" class:hidden={$MobileSideBar > 0}>
+            <ChatScreen />
         </div>
-    {:else if $selectedCharID !== -1}
-        <ChatScreen />
+        {#if $MobileSideBar > 0}
+            <div class="w-full flex flex-col p-2 mt-2 h-full">
+                {#if $MobileSideBar === 1}
+                    <SideChatList bind:chara={DBState.db.characters[$selectedCharID]} />
+                {:else if $MobileSideBar === 2}
+                    <CharConfig />
+                {:else if $MobileSideBar === 3}
+                    <DevTool />
+                {/if}
+            </div>
+        {/if}
     {:else if $MobileGUIStack === 0}
         {#if $risuTosAccepted}
             <RealmMain />
