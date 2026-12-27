@@ -52,3 +52,38 @@ test.each([false, true])('only translates the finished reply once (raw streaming
         vi.useRealTimers()
     }
 })
+
+test('shows message body skeleton on fresh mount while async parsing is pending', async () => {
+    vi.clearAllMocks()
+    let resolveTranslate!: (value: string) => void
+    vi.mocked(translateHTML).mockImplementationOnce(
+        () => new Promise<string>((resolve) => { resolveTranslate = resolve })
+    )
+    const target = document.createElement('div')
+    const view = mount(ChatBody, {
+        target,
+        props: {
+            character: 'character',
+            msgDisplay: 'hello world',
+            role: 'char',
+            translated: false,
+            retranslate: false,
+            translating: false,
+            modelShortName: '',
+            isStreaming: false,
+        },
+    })
+    try {
+        await tick()
+        expect(target.querySelector('.risu-msg-skeleton')).not.toBeNull()
+        await vi.waitFor(() => expect(resolveTranslate).toBeTypeOf('function'))
+        expect(target.querySelector('.risu-msg-skeleton')).not.toBeNull()
+        resolveTranslate('translated hello')
+        await vi.waitFor(() => {
+            expect(target.querySelector('.risu-msg-skeleton')).toBeNull()
+            expect(target.textContent).toBe('translated hello')
+        })
+    } finally {
+        await unmount(view)
+    }
+})

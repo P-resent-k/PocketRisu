@@ -69,6 +69,7 @@
     let translationActiveRequest: TranslationRequest | null = null
 
     const translationLoadingHTML = `<div style="display:flex;justify-content:center;align-items:center;height:48px;"><div style="animation: spin 1s linear infinite; border-radius: 50%; height: 32px; width: 32px; border: 2px solid #3b82f6; border-top: 2px solid transparent;"></div></div><style>@keyframes spin { to { transform: rotate(360deg); } }</style>`
+    const PENDING_TRANSLATION_HANDOFF = '\u0000__risu_pending_translation_handoff__'
 
     const hasRenderableResult = (result: string | null | undefined) => {
         return typeof result === 'string' && result.trim().length > 0
@@ -267,7 +268,7 @@
                     // causing redundant translation attempts
                     if (lastTranslated !== translateText) {
                         lastParsedQueue = lastParsed
-                        return lastParsed;
+                        return lastParsed || (data && data.trim().length > 0 ? PENDING_TRANSLATION_HANDOFF : '');
                     }
                 } catch (error) {
                     console.error(error)
@@ -443,12 +444,57 @@
     })
 </script>
 
+{#snippet msgSkeleton()}
+    <div class="risu-msg-skeleton" role="status" aria-busy="true" aria-label="Loading message">
+        <span class="risu-msg-sk-line" style="width:94%"></span>
+        <span class="risu-msg-sk-line" style="width:84%"></span>
+        {#if role !== 'user'}
+            <span class="risu-msg-sk-line" style="width:91%"></span>
+            <span class="risu-msg-sk-line" style="width:62%"></span>
+        {/if}
+    </div>
+{/snippet}
+
 {#if shouldRenderRawStreaming}
     <span class="whitespace-pre-wrap">{rawStreamingText}</span>
 {:else}
     {#await markParsingResult}
-        {@html addMetadataToElement(trimMarkdown(lastParsed), modelShortName)}
+        {#if lastParsed}
+            {@html addMetadataToElement(trimMarkdown(lastParsed), modelShortName)}
+        {:else if msgDisplay && msgDisplay.trim().length > 0}
+            {@render msgSkeleton()}
+        {/if}
     {:then md}
-        {@html addMetadataToElement(trimMarkdown(md), modelShortName)}
+        {#if md === PENDING_TRANSLATION_HANDOFF}
+            {@render msgSkeleton()}
+        {:else}
+            {@html addMetadataToElement(trimMarkdown(md), modelShortName)}
+        {/if}
     {/await}
 {/if}
+
+<style>
+    .risu-msg-skeleton {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        padding: 6px 0 4px;
+    }
+
+    .risu-msg-sk-line {
+        display: block;
+        height: 14px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 11%, transparent);
+        animation: risu-msg-sk-pulse 1.5s ease-in-out infinite;
+    }
+
+    @keyframes risu-msg-sk-pulse {
+        0%, 100% { opacity: 0.42; }
+        50% { opacity: 0.88; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .risu-msg-sk-line { animation: none; opacity: 0.65; }
+    }
+</style>
