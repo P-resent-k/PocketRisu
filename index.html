@@ -29,7 +29,8 @@
 
         position: fixed; inset: 0; z-index: 50; display: flex;
         background: var(--ps-bg0); color: var(--ps-t1);
-        font: 14px/20px system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+        font-family: var(--risu-font-family, system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif);
+        font-size: 14px; line-height: 20px;
         padding-top: env(safe-area-inset-top, 0px);
         overflow: hidden;
       }
@@ -117,6 +118,16 @@
         if (c && c.text) document.documentElement.style.setProperty('--risu-theme-textcolor', c.text);
         if (c && c.text2) document.documentElement.style.setProperty('--risu-theme-textcolor2', c.text2);
         if (c && c.primary) document.documentElement.style.setProperty('--risu-theme-primary', c.primary);
+      } catch (e) {}
+      try {
+        var f = JSON.parse(localStorage.getItem('pocketrisu-boot-font') || 'null');
+        if (f && f.family) document.documentElement.style.setProperty('--risu-font-family', f.family);
+        if (f && f.css) {
+          var s = document.createElement('style');
+          s.id = 'boot-font-css';
+          s.textContent = f.css;
+          document.head.appendChild(s);
+        }
       } catch (e) {}
     </script>
   </head>

@@ -5,6 +5,7 @@ import { BufferToText, selectSingleFile } from "../util";
 import { notifyError } from "../alert";
 import { isLite } from "../lite";
 import { CustomCSSStore, SafeModeStore } from "../stores.svelte";
+import { clearBootFontStyleElement, saveBootFontCache } from "./bootFontCache";
 
 export interface ColorScheme{
     bgcolor: string;
@@ -441,25 +442,33 @@ export function updateTextThemeAndCSS(){
         }
     }
 
+    let resolvedFont = 'Arial, sans-serif'
     switch(db.font){
         case "default":{
-            root.style.setProperty('--risu-font-family', 'Arial, sans-serif');
+            resolvedFont = 'Arial, sans-serif'
+            root.style.setProperty('--risu-font-family', resolvedFont);
             break
         }
         case "timesnewroman":{
-            root.style.setProperty('--risu-font-family', 'Times New Roman, serif');
+            resolvedFont = 'Times New Roman, serif'
+            root.style.setProperty('--risu-font-family', resolvedFont);
             break
         }
         case "custom":{
-            root.style.setProperty('--risu-font-family', db.customFont);
+            resolvedFont = db.customFont || 'Arial, sans-serif'
+            root.style.setProperty('--risu-font-family', resolvedFont);
             break
         }
     }
 
     if(!get(SafeModeStore)){
-        CustomCSSStore.set(db.customCSS ?? '')
+        const css = db.customCSS ?? ''
+        CustomCSSStore.set(css)
+        saveBootFontCache(resolvedFont, css)
+        clearBootFontStyleElement()
     }
     else{
         CustomCSSStore.set('')
+        clearBootFontStyleElement(true)
     }
 }
