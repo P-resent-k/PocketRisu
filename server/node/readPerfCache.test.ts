@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, test } from 'vitest'
+import { cp } from 'node:fs/promises'
 import http from 'node:http'
+import path from 'node:path'
 import zlib from 'node:zlib'
 import { createRequire } from 'node:module'
 import { Packr } from 'msgpackr'
@@ -347,5 +349,43 @@ describe('Phase 1 server read cache and batch read', () => {
         expect(afterPatch.headers['x-db-etag']).not.toBe(etag1)
         const afterDecoded = utils.normalizeJSON(await utils.decodeRisuSave(zlib.brotliDecompressSync(afterPatch.body))) as any
         expect(afterDecoded.username).toBe('UpdatedUser')
+    })
+
+    test('a restarted server pre-compresses database.bin to q5 without waiting for a read or an edit', async () => {
+        const first = await boot()
+        const note = Array.from(
+            { length: 1600 },
+            (_, i) => `Section ${i % 37}: memory entry #${i} with narrative context alpha-beta-${i % 19}.`,
+        ).join('\n')
+        const writeRes = await first.client.fetch('/api/write', {
+            method: 'POST',
+            headers: { 'file-path': DB_KEY_HEX, 'content-type': 'application/octet-stream' },
+            body: encodeDb({ username: 'WarmUser', note }),
+        })
+        expect(writeRes.status).toBe(200)
+        const exited = new Promise((r) => first.srv.child.once('exit', r))
+        first.srv.child.kill('SIGTERM')
+        await exited
+
+        // The debounce never elapses, so only the startup warm-up can produce q5.
+        const { srv, token } = await boot({
+            env: { RISU_DB_PRECOMPRESS_DEBOUNCE_MS: '600000' },
+            seedSave: (saveDir) => cp(path.join(first.srv.cwd, 'save'), saveDir, { recursive: true }),
+        })
+        const read = (encoding: string) => rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': encoding,
+        })
+        const raw = await read('identity')
+        const decoded = utils.normalizeJSON(await utils.decodeRisuSave(raw.body)) as any
+        expect(decoded.username).toBe('WarmUser')
+        const q5Length = zlib.brotliCompressSync(raw.body, {
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 },
+        }).length
+
+        await expect.poll(async () => (await read('br')).body.length, { timeout: 3000 }).toBe(q5Length)
+        const br = await read('br')
+        expect(zlib.brotliDecompressSync(br.body).equals(raw.body)).toBe(true)
     })
 })

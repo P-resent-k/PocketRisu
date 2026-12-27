@@ -11579,6 +11579,23 @@ async function getHttpsOptions() {
     }
 }
 
+// Load database.bin and build its q5 Brotli bytes right after startup, so the
+// first client boot after a restart gets neither the cold decode nor the larger
+// q1 fallback. Best effort: /api/read still does all of this on demand.
+async function warmDbSnapshotOnStartup() {
+    try {
+        const loaded = await queueStorageOperation(async () => {
+            // An import replaces the whole database; do not load the old one.
+            if (importInProgress || risuAccountImport.isBlocking()) return false;
+            return loadDbCacheIfMissing({ createBackup: true });
+        });
+        // No debounce here: nothing has been edited yet.
+        if (loaded) runAsyncDbBrotliPrecompress(dbCache[DB_HEX_KEY]);
+    } catch (error) {
+        logger.warn('[Server] Startup database warm-up failed', error);
+    }
+}
+
 async function startServer() {
     try {
         // Recover before migration can create an empty inlays directory,
@@ -11608,6 +11625,7 @@ async function startServer() {
                 console.log(`[Server] http://localhost:${port}/`);
             });
         }
+        void warmDbSnapshotOnStartup();
     } catch (error) {
         logger.error('[Server] Failed to start server :', error);
         process.exit(1);
