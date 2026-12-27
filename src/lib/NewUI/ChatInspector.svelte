@@ -1,22 +1,17 @@
 <script lang="ts">
     import {
-        ArrowLeftIcon,
         BookmarkIcon,
         CodeIcon,
         Maximize2Icon,
         MessagesSquareIcon,
         PackageIcon,
         PencilIcon,
-        PlusIcon,
-        SearchIcon,
         SettingsIcon,
         SlidersHorizontalIcon,
         XIcon,
     } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { bookmarkListOpen, DBState, selectedCharID } from 'src/ts/stores.svelte'
-    import { changeChatTo } from 'src/ts/globalApi.svelte'
-    import { makeAgoText } from 'src/ts/util'
     import ModelBind from 'src/lib/SideBars/ModelBind.svelte'
     import PromptBind from 'src/lib/SideBars/PromptBind.svelte'
     import PersonaBind from 'src/lib/SideBars/PersonaBind.svelte'
@@ -27,7 +22,6 @@
     import ModuleChatMenu from 'src/lib/Setting/Pages/Module/ModuleChatMenu.svelte'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import InspectorPlugins from './InspectorPlugins.svelte'
-    import { createNewChat, matches } from './data.svelte'
     import { INSPECTOR_TABS, nuState, writePref, type InspectorTab } from './nav.svelte'
     import { getNewUiLabels } from './i18n'
 
@@ -41,12 +35,7 @@
 
     const t = $derived(getNewUiLabels())
 
-    let manage = $state(false)
-    let query = $state('')
-
     const chara = $derived(DBState.db.characters[$selectedCharID])
-    const chats = $derived((chara?.chats ?? []).map((c, i) => ({ c, i })))
-    const shown = $derived(query ? chats.filter((x) => matches(x.c.name ?? '', query)) : chats)
 
     const tabInfo: Record<InspectorTab, { icon: typeof PencilIcon; label: () => string }> = {
         settings: { icon: SlidersHorizontalIcon, label: () => t.chatSettings },
@@ -59,11 +48,6 @@
     function setTab(tab: InspectorTab) {
         nuState.inspectorTab = tab
         writePref('inspectorTab', tab)
-    }
-
-    function pickChat(i: number) {
-        changeChatTo(i)
-        onPicked()
     }
 </script>
 
@@ -98,64 +82,9 @@
     {#if !chara}
         <div class="nu-empty">{t.noCharacterOpen}</div>
     {:else if nuState.inspectorTab === 'chats'}
-        {#if manage}
-            <div class="nu-inspector-body">
-                <div class="nu-classic-embed">
-                    <button type="button" class="nu-btn nu-btn-sm" style="align-self:flex-start" onclick={() => (manage = false)}>
-                        <ArrowLeftIcon size={16} aria-hidden="true" />{t.backToList}
-                    </button>
-                    <SideChatList bind:chara={DBState.db.characters[$selectedCharID]} />
-                </div>
-            </div>
-        {:else}
-            <div style="display:flex;flex-direction:column;gap:var(--nu-s-2);padding:var(--nu-s-3) var(--nu-s-3) var(--nu-s-1)">
-                <button
-                    type="button"
-                    class="nu-btn nu-btn-secondary"
-                    style="justify-content:flex-start;width:100%"
-                    onclick={() => createNewChat(onPicked)}
-                >
-                    <PlusIcon size={16} aria-hidden="true" />{t.newChat}
-                </button>
-                {#if chats.length > 8}
-                    <label class="nu-field">
-                        <SearchIcon size={16} aria-hidden="true" />
-                        <span class="nu-visually-hidden">{t.searchChats}</span>
-                        <input type="search" bind:value={query} placeholder={t.searchChats} />
-                    </label>
-                {/if}
-            </div>
-
-            <div class="nu-inspector-body" style="padding-top:0">
-                <div class="nu-list">
-                    {#each shown as { c, i } (i + ':' + (c.id ?? ''))}
-                        <button
-                            type="button"
-                            class="nu-row nu-row-rich"
-                            data-chat-id={c.id}
-                            data-chat-index={i}
-                            aria-current={chara.chatPage === i ? 'true' : undefined}
-                            onclick={() => pickChat(i)}
-                        >
-                            <span class="nu-row-main">
-                                <span class="nu-row-title">{c.name || t.untitledChat}</span>
-                                <span class="nu-row-meta">
-                                    {#if !c._placeholder}{t.messageCount(c.message?.length ?? 0)}{/if}{#if !c._placeholder && c.lastDate}{' · '}{/if}{#if c.lastDate}{makeAgoText(c.lastDate)}{/if}
-                                </span>
-                            </span>
-                        </button>
-                    {:else}
-                        <div class="nu-empty">{t.noMatchChats}</div>
-                    {/each}
-                </div>
-            </div>
-
-            <div class="nu-inspector-foot">
-                <button type="button" class="nu-btn nu-btn-sm nu-btn-block" onclick={() => (manage = true)}>
-                    {t.manageChats}
-                </button>
-            </div>
-        {/if}
+        <div class="nu-inspector-chats">
+            <SideChatList bind:chara={DBState.db.characters[$selectedCharID]} embedded onPick={onPicked} />
+        </div>
     {:else if nuState.inspectorTab === 'character'}
         <div class="nu-inspector-sub">
             <button type="button" class="nu-btn nu-btn-sm" onclick={onExpand}>

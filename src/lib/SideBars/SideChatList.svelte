@@ -1,13 +1,13 @@
 <script lang="ts">
-    import { onDestroy, onMount } from "svelte";
+    import { onDestroy, onMount, tick } from "svelte";
     import { v4 } from "uuid";
     import Sortable from 'sortablejs/modular/sortable.core.esm.js';
-    import { DownloadIcon, PencilIcon, HardDriveUploadIcon, MenuIcon, TrashIcon, SplitIcon, FolderPlusIcon, BookmarkCheckIcon, PackageIcon, CopyIcon } from "@lucide/svelte";
+    import { DownloadIcon, PencilIcon, HardDriveUploadIcon, MenuIcon, TrashIcon, SplitIcon, FolderPlusIcon, BookmarkCheckIcon, PackageIcon, CopyIcon, SearchIcon } from "@lucide/svelte";
 
     import type { Chat, ChatFolder, character } from "src/ts/storage/database.svelte";
     import { newChatModelDefaults } from "src/ts/storage/database.svelte";
     import { ensureChatHydrated } from "src/ts/storage/chatStorage";
-    import { DBState, ReloadGUIPointer } from 'src/ts/stores.svelte';
+    import { DBState, reloadGuiWithoutClearingCache } from 'src/ts/stores.svelte';
     import { selectedCharID, chatDeselected } from "src/ts/stores.svelte";
 
     import CheckInput from "../UI/GUI/CheckInput.svelte";
@@ -30,10 +30,18 @@
 
     interface Props {
         chara: character;
+        /** Hide duplicate sidebar bindings/toggles when embedded inside NewUI's Chats tab. */
+        embedded?: boolean;
+        /** Optional callback fired when a chat is selected or created. */
+        onPick?: () => void;
     }
 
-    let { chara = $bindable() }: Props = $props();
+    let { chara = $bindable(), embedded = false, onPick }: Props = $props();
     let editMode = $state(false)
+    let searchQuery = $state('')
+    const normalizedQuery = $derived(searchQuery.trim().toLocaleLowerCase())
+    const matchesSearch = (name: string | undefined) =>
+        !normalizedQuery || (name ?? '').toLocaleLowerCase().includes(normalizedQuery)
 
     // Safety net: chats whose folderId references a deleted folder would
     // otherwise be invisible (excluded from both the no-folder section and
@@ -151,32 +159,65 @@
 
     onMount(createStb)
 
+    // Re-bind Sortable when switching characters or adding/removing folders while mounted
+    // (e.g. inside NewUI's persistent Chats tab), and pause Sortable while filtering by search.
+    $effect(() => {
+        void chara?.chaId
+        void chara?.chatFolders?.length
+        void sorted
+        const filtering = !!normalizedQuery
+        void listEle
+        void folderEles
+        if (filtering) {
+            destroyStb()
+            return
+        }
+        let cancelled = false
+        void tick().then(() => {
+            if (!cancelled && !destroyed) createStb()
+        })
+        return () => { cancelled = true }
+    })
+
     onDestroy(() => {
         destroyed = true
         destroyStb()
     })
 </script>
-<div class="flex flex-col w-full">
-    <ShButton className="relative bottom-2 w-full" onclick={() => {
-        const len = chara.chats.length
-        let chats = chara.chats
-        const newChat = {
-            message:[] as any[], note:'', name:`New Chat ${len + 1}`, localLore:[] as any[], fmIndex: -1, id: v4(),
-            ...newChatModelDefaults()
-        }
-        chats.unshift(newChat)
-        chara.chats = chats
-        changeChatTo(0)
-        void requestImmediateSave()
-        $ReloadGUIPointer += 1
-    }}>{language.newChat}</ShButton>
+<div class={embedded ? "flex flex-col w-full h-full min-h-0" : "flex flex-col w-full"}>
+    <div class={embedded ? "flex flex-col gap-2 shrink-0" : ""}>
+        <ShButton className={embedded ? "w-full" : "relative bottom-2 w-full"} onclick={() => {
+            const len = chara.chats.length
+            let chats = chara.chats
+            const newChat = {
+                message:[] as any[], note:'', name:`New Chat ${len + 1}`, localLore:[] as any[], fmIndex: -1, id: v4(),
+                ...newChatModelDefaults()
+            }
+            chats.unshift(newChat)
+            chara.chats = chats
+            changeChatTo(0)
+            void requestImmediateSave()
+            reloadGuiWithoutClearingCache()
+            onPick?.()
+        }}>{language.newChat}</ShButton>
+
+        {#if embedded && chara.chats.length > 8}
+            <label class="nu-field">
+                <SearchIcon size={16} aria-hidden="true" />
+                <input type="search" bind:value={searchQuery} placeholder={language.search ?? 'Search'} />
+            </label>
+        {/if}
+    </div>
 
     {#key sorted}
-    <div class="flex flex-col mt-2 overflow-y-auto max-h-80" bind:this={listEle}>
+    <div class={embedded ? "flex flex-col mt-2 flex-1 min-h-0 overflow-y-auto" : "flex flex-col mt-2 overflow-y-auto max-h-80"} bind:this={listEle}>
         <!-- folder div -->
         <div class="flex flex-col" bind:this={folderEles}>
             <!-- chat folder -->
             {#each chara.chatFolders as folder, i}
+            {@const folderChats = chara.chats.filter(chat => chat.folderId == chara.chatFolders[i].id)}
+            {@const visibleFolderChats = normalizedQuery ? folderChats.filter(chat => matchesSearch(chat.name)) : folderChats}
+            {#if !normalizedQuery || visibleFolderChats.length > 0 || matchesSearch(folder.name)}
             <div data-risu-chat-folder-idx={i}
                 class="flex flex-col mb-2 border-solid border-1 border-darkborderc cursor-pointer rounded-md">
                 <!-- folder header -->
@@ -184,10 +225,10 @@
                     onclick={() => {
                         if(!editMode) {
                             chara.chatFolders[i].folded = !folder.folded
-                            $ReloadGUIPointer += 1
+                            reloadGuiWithoutClearingCache()
                         }
                     }}
-                    class="flex items-center text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"
+                    class="flex items-center gap-1 text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"
                     class:bg-red-900={folder.color === 'red'}
                     class:bg-yellow-900={folder.color === 'yellow'}
                     class:bg-green-900={folder.color === 'green'}
@@ -197,11 +238,11 @@
                     class:bg-pink-900={folder.color === 'pink'}
                 >
                     {#if editMode}
-                        <TextInput bind:value={chara.chatFolders[i].name} className="grow min-w-0" padding={false}/>
+                        <TextInput bind:value={chara.chatFolders[i].name} className="grow min-w-0 no-sort" padding={false}/>
                     {:else}
-                        <span>{folder.name}</span>
+                        <span class="truncate text-left">{folder.name}</span>
                     {/if}
-                    <div class="grow flex justify-end">
+                    <div class="grow flex justify-end shrink-0 no-sort">
                         <div role="button" tabindex="0" onkeydown={(e) => {
                             if(e.key === 'Enter'){
                                 e.currentTarget.click()
@@ -237,7 +278,7 @@
                             e.stopPropagation()
                             const d = await alertConfirm(`${language.removeConfirm}${folder.name}`)
                             if (d) {
-                                $ReloadGUIPointer += 1
+                                reloadGuiWithoutClearingCache()
                                 const folders = chara.chatFolders
                                 folders.splice(i, 1)
                                 chara.chats.forEach(chat => {
@@ -253,24 +294,25 @@
                     </div>
                 </button>
                 <!-- chats in folder -->
-                <div class="risu-chat flex flex-col w-full text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md {folder.folded ? 'hidden' : ''}">
-                    {#if chara.chats.filter(chat => chat.folderId == chara.chatFolders[i].id).length == 0}
+                <div class="risu-chat flex flex-col w-full text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md {folder.folded && !normalizedQuery ? 'hidden' : ''}">
+                    {#if visibleFolderChats.length == 0}
                     <span class="no-sort flex justify-center text-textcolor2">Empty</span>
                     <div></div>
                     {:else}
-                    {#each chara.chats.filter(chat => chat.folderId == chara.chatFolders[i].id) as chat}
+                    {#each visibleFolderChats as chat}
                     {@const chatIdx = chara.chats.indexOf(chat)}
                     <button data-risu-chat-idx={chatIdx} onclick={() => {
                         if(!editMode){
                             changeChatTo(chatIdx)
+                            onPick?.()
                         }
-                    }} class="risu-chats flex items-center text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"class:bg-selected={chatIdx === chara.chatPage && !$chatDeselected}>
+                    }} class="risu-chats flex items-center gap-1 text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md" class:bg-selected={chatIdx === chara.chatPage && !$chatDeselected}>
                         {#if editMode}
-                            <TextInput bind:value={chat.name} className="grow min-w-0" padding={false}/>
+                            <TextInput bind:value={chat.name} className="grow min-w-0 no-sort" padding={false}/>
                         {:else}
-                            <span>{chat.name}</span>
+                            <span class="truncate text-left">{chat.name}</span>
                         {/if}
-                        <div class="grow flex justify-end">
+                        <div class="grow flex justify-end shrink-0 no-sort">
                             <div role="button" tabindex="0" onkeydown={(e) => {
                                 if(e.key === 'Enter'){
                                     e.currentTarget.click()
@@ -334,7 +376,7 @@
                                     chats.splice(chara.chats.indexOf(chat), 1)
                                     chara.chats = chats
                                     changeChatTo(0)
-                                    $ReloadGUIPointer += 1
+                                    reloadGuiWithoutClearingCache()
                                     void requestImmediateSave()
                                 }
                             }}>
@@ -346,25 +388,27 @@
                     {/if}
                 </div>
             </div>
+            {/if}
             {/each}
         </div>
         <!-- chat without folder div -->
         <div class="risu-chat flex flex-col">
             {#each chara.chats as chat, i}
-            {#if chat.folderId == null || isOrphanFolder(chat.folderId)}
+            {#if (chat.folderId == null || isOrphanFolder(chat.folderId)) && matchesSearch(chat.name)}
             <button data-risu-chat-idx={i} onclick={() => {
                 if(!editMode){
                     changeChatTo(i)
+                    onPick?.()
                 }
             }}
-            class="flex items-center text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"
+            class="flex items-center gap-1 text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"
             class:bg-selected={i === chara.chatPage && !$chatDeselected}>
                 {#if editMode}
-                    <TextInput bind:value={chara.chats[i].name} className="grow min-w-0" padding={false}/>
+                    <TextInput bind:value={chara.chats[i].name} className="grow min-w-0 no-sort" padding={false}/>
                 {:else}
-                    <span>{chat.name}</span>
+                    <span class="truncate text-left">{chat.name}</span>
                 {/if}
-                <div class="grow flex justify-end">
+                <div class="grow flex justify-end shrink-0 no-sort">
                     <div role="button" tabindex="0" onkeydown={(e) => {
                         if(e.key === 'Enter'){
                             e.currentTarget.click()
@@ -427,7 +471,7 @@
                             chats.splice(i, 1)
                             chara.chats = chats
                             changeChatTo(0)
-                            $ReloadGUIPointer += 1
+                            reloadGuiWithoutClearingCache()
                             void requestImmediateSave()
                         }
                     }}>
@@ -441,7 +485,7 @@
     </div>
     {/key}
 
-    <div class="border-t border-selected mt-2">
+    <div class="border-t border-selected mt-2 shrink-0">
         <div class="flex mt-2 ml-2 items-center">
             <button class="text-textcolor2 hover:text-primary mr-2 cursor-pointer" onclick={() => {
                 exportAllChats()
@@ -453,7 +497,7 @@
             }}>
                 <HardDriveUploadIcon size={18}/>
             </button>
-            <button class="text-textcolor2 hover:text-primary mr-2 cursor-pointer" onclick={() => {
+            <button class="text-textcolor2 hover:text-primary mr-2 cursor-pointer" class:text-primary={editMode} onclick={() => {
                 editMode = !editMode
             }}>
                 <PencilIcon size={18}/>
@@ -483,13 +527,13 @@
                     folded: false,
                 })
                 chara.chatFolders = folders
-                $ReloadGUIPointer += 1
+                reloadGuiWithoutClearingCache()
             }}>
                 <FolderPlusIcon size={18}/>
             </button>
         </div>
 
-        {#if DBState.db.characters[$selectedCharID]?.chaId !== '§playground' && !$chatDeselected}
+        {#if !embedded && DBState.db.characters[$selectedCharID]?.chaId !== '§playground' && !$chatDeselected}
             {#if DBState.db.showModelInSidebar}
                 <ModelBind />
             {/if}

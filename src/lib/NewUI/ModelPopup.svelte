@@ -10,7 +10,7 @@
     import { getNewUiLabels } from './i18n'
 
     interface Props {
-        anchor: { top: number; right: number } | null
+        anchor: { top: number; left: number } | null
         sheet: boolean
         onClose: () => void
     }
@@ -18,6 +18,18 @@
 
     const t = $derived(getNewUiLabels())
     let panel = $state<HTMLElement | null>(null)
+    let vw = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
+    let vh = $state(typeof window !== 'undefined' ? window.innerHeight : 800)
+
+    const clampedStyle = $derived.by(() => {
+        if (sheet || !anchor) return undefined
+        const margin = 8
+        const popupWidth = Math.min(420, Math.max(240, vw - margin * 2))
+        const left = Math.max(margin, Math.min(anchor.left, Math.round(vw - popupWidth - margin)))
+        const top = Math.max(margin, Math.min(anchor.top, Math.max(margin, vh - 180)))
+        const maxHeight = Math.max(160, Math.min(640, vh - top - margin))
+        return `top:${top}px;left:${left}px;max-height:${maxHeight}px`
+    })
 
     $effect(() =>
         untrack(() => {
@@ -38,6 +50,8 @@
     }
 </script>
 
+<svelte:window bind:innerWidth={vw} bind:innerHeight={vh} />
+
 <button
     type="button"
     class="nu-popup-scrim"
@@ -57,7 +71,7 @@
     bind:this={panel}
     onkeydown={onKey}
     data-nu-model-popup
-    style={!sheet && anchor ? `top:${anchor.top}px;right:${anchor.right}px` : undefined}
+    style={clampedStyle}
 >
     <div class="nu-popup-head">
         <strong>{t.changeModel}</strong>

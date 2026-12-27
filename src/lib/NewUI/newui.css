@@ -370,6 +370,10 @@
   border-radius: var(--nu-r-sm) var(--nu-r-sm) 0 0;
 }
 .nu-root .nu-inspector-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--nu-s-2) 0 var(--nu-s-4); }
+.nu-root .nu-inspector-chats {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  padding: var(--nu-s-3) var(--nu-s-3) max(var(--nu-s-3), env(safe-area-inset-bottom, 0px));
+}
 .nu-root .nu-classic-embed { padding: var(--nu-s-2) var(--nu-s-3); display: flex; flex-direction: column; gap: var(--nu-s-2); }
 .nu-root .nu-inspector-foot {
   padding: var(--nu-s-2) var(--nu-s-3);

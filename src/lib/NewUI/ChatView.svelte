@@ -84,16 +84,23 @@
         }
     }
 
-    let modelAnchor = $state<{ top: number; right: number } | null>(null)
+    let modelAnchor = $state<{ top: number; left: number } | null>(null)
     let modelOpen = $state(false)
 
     function toggleModel(e: MouseEvent) {
         if (!modelOpen) {
             const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-            modelAnchor = {
-                top: Math.round(r.bottom + 4),
-                right: Math.max(8, Math.round(window.innerWidth - r.right)),
-            }
+            const vw = window.innerWidth
+            const vh = window.innerHeight
+            const margin = 8
+            const popupWidth = Math.min(420, Math.max(240, vw - margin * 2))
+            // Align right edge to trigger when it fits inside viewport; otherwise align left edge,
+            // and always clamp within [margin, vw - popupWidth - margin] so the popup never clips off-screen.
+            const preferRightAlign = r.right - popupWidth >= margin
+            const rawLeft = preferRightAlign ? r.right - popupWidth : r.left
+            const left = Math.max(margin, Math.min(Math.round(rawLeft), Math.round(vw - popupWidth - margin)))
+            const top = Math.max(margin, Math.min(Math.round(r.bottom + 4), Math.max(margin, vh - 180)))
+            modelAnchor = { top, left }
         }
         modelOpen = !modelOpen
     }
