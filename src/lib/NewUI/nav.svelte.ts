@@ -42,6 +42,9 @@ export const nuState = $state({
     inspectorRequest: 0,
     /** Character list drawer on narrow viewports (720-1023px). */
     navOpen: false,
+    /** True when settings opened directly onto a subpage (e.g. Persona/Modules/Plugins shortcut)
+     *  rather than via the Settings category menu, so Back closes settings immediately. */
+    settingsDirectEntry: false,
 })
 
 // ─── Back-navigation layer stack ───────────────────────────────────────────

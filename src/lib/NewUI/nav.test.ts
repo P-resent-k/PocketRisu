@@ -79,4 +79,35 @@ describe('NewUI nav layer stack & Android back integration', () => {
         expect(closed).toEqual([])
         expect(hasOpenShellLayers()).toBe(false)
     })
+
+    it('skips settingsSubpage layer on direct shortcut entry so Back returns immediately', () => {
+        vi.spyOn(history, 'back').mockImplementation(() => {})
+        const events: string[] = []
+
+        // User is on phone Characters tab, taps Persona shortcut directly (settingsDirectEntry = true)
+        syncLayer('mobileChars', true, () => events.push('close:mobileChars'))
+        syncLayer('settings', true, () => events.push('close:settings'))
+        syncLayer('settingsSubpage', false, () => events.push('close:settingsSubpage'))
+
+        expect(closeTopLayerFromShell()).toBe(true)
+        vi.advanceTimersByTime(300)
+        expect(events).toEqual(['close:settings'])
+    })
+
+    it('steps back to settings menu first when opened from Settings tab on narrow phone', () => {
+        vi.spyOn(history, 'back').mockImplementation(() => {})
+        const events: string[] = []
+
+        // User opened Settings menu (-1), then tapped a subpage (settingsDirectEntry = false)
+        syncLayer('settings', true, () => events.push('close:settings'))
+        syncLayer('settingsSubpage', true, () => events.push('close:settingsSubpage'))
+
+        expect(closeTopLayerFromShell()).toBe(true)
+        vi.advanceTimersByTime(300)
+        expect(events).toEqual(['close:settingsSubpage'])
+
+        expect(closeTopLayerFromShell()).toBe(true)
+        vi.advanceTimersByTime(300)
+        expect(events).toEqual(['close:settingsSubpage', 'close:settings'])
+    })
 })

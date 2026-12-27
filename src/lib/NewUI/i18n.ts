@@ -7,6 +7,7 @@ export interface NewUiLabels {
     home: string
     characters: string
     settings: string
+    shortcuts: string
     mainNavigation: string
     back: string
     backToChat: string
@@ -61,6 +62,7 @@ const KO: NewUiLabels = {
     home: '홈',
     characters: '캐릭터',
     settings: '설정',
+    shortcuts: '빠른 설정',
     mainNavigation: '주요 탐색',
     back: '뒤로',
     backToChat: '채팅으로 돌아가기',
@@ -115,6 +117,7 @@ const EN: NewUiLabels = {
     home: 'Home',
     characters: 'Characters',
     settings: 'Settings',
+    shortcuts: 'Quick settings',
     mainNavigation: 'Main navigation',
     back: 'Back',
     backToChat: 'Back to chat',

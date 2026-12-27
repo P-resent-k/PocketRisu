@@ -1,9 +1,8 @@
 <script lang="ts">
     import './newui.css'
     import { onDestroy, onMount } from 'svelte'
-    import { CodeIcon, ContactIcon, HomeIcon, PackageIcon, PanelLeftIcon, SettingsIcon, UsersIcon } from '@lucide/svelte'
+    import { HomeIcon, PanelLeftIcon, SettingsIcon, UsersIcon } from '@lucide/svelte'
     import { get } from 'svelte/store'
-    import { language } from 'src/lang'
     import {
         alertStore,
         bookmarkListOpen,
@@ -23,7 +22,6 @@
     } from 'src/ts/stores.svelte'
     import { assetViewerStore } from 'src/ts/assetViewer.svelte'
     import { deselectCharacter } from 'src/ts/characters'
-    import { openSettings, SettingsRoute } from 'src/ts/routing'
     import CharacterManager from 'src/lib/CharacterManager/CharacterManager.svelte'
     import Navigator from './Navigator.svelte'
     import Home from './Home.svelte'
@@ -31,6 +29,7 @@
     import SettingsView from './SettingsView.svelte'
     import CharacterList from './CharacterList.svelte'
     import PluginButtons from './PluginButtons.svelte'
+    import SettingsShortcuts from './SettingsShortcuts.svelte'
     import { closeTopLayerFromShell, nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
     import { getNewUiLabels } from './i18n'
 
@@ -42,11 +41,20 @@
     )
     const dockInspector = $derived(viewportWidth >= 1280)
 
-    const phoneShortcuts = [
-        { route: SettingsRoute.Persona, icon: ContactIcon, label: () => language.persona },
-        { route: SettingsRoute.Module, icon: PackageIcon, label: () => language.modules },
-        { route: SettingsRoute.Plugin, icon: CodeIcon, label: () => language.plugin },
-    ]
+    // Track whether Settings was entered directly onto a subpage (e.g. Persona /
+    // Modules / Plugins shortcut) vs. opened at the Settings menu (-1).
+    // Runs in $effect.pre so syncLayer('settingsSubpage', ...) sees the updated flag.
+    let prevSettingsOpen = false
+    $effect.pre(() => {
+        const open = $settingsOpen
+        const idx = $SettingsMenuIndex
+        if (open && !prevSettingsOpen) {
+            nuState.settingsDirectEntry = idx !== -1
+        } else if (!open || idx === -1) {
+            nuState.settingsDirectEntry = false
+        }
+        prevSettingsOpen = open
+    })
 
     function hasHigherGlobalOverlay(): boolean {
         if (
@@ -78,13 +86,6 @@
     function handleNativeBack(): boolean {
         // Let bridge.js close PocketRisu global modals/pickers on top of the shell first.
         if (hasHigherGlobalOverlay()) return false
-
-        // Below 700px, step back from a settings subpage to the settings menu first.
-        if (get(settingsOpen) && window.innerWidth < 700 && get(SettingsMenuIndex) !== -1) {
-            SettingsMenuIndex.set(-1)
-            return true
-        }
-
         return closeTopLayerFromShell()
     }
 
@@ -112,6 +113,13 @@
             settingsOpen.set(false)
             SettingsMenuIndex.set(-1)
         })
+    })
+    $effect(() => {
+        syncLayer(
+            'settingsSubpage',
+            $settingsOpen && !nuState.settingsDirectEntry && viewportWidth < 700 && $SettingsMenuIndex !== -1,
+            () => SettingsMenuIndex.set(-1)
+        )
     })
     $effect(() => {
         syncLayer('nav', layout !== 'wide' && nuState.navOpen, () => {
@@ -179,15 +187,9 @@
                 {/if}
 
                 {#if layout === 'phone' && nuState.mobileTab === 'characters'}
-                    <div class="nu-chrome" style="display:flex;flex-direction:column;flex:1;min-height:0;padding-top:var(--nu-s-3);background:var(--nu-bg-0)">
-                        <div class="nu-list" style="flex:none;padding-bottom:var(--nu-s-2)">
-                            {#each phoneShortcuts as item (item.route)}
-                                {@const Icon = item.icon}
-                                <button type="button" class="nu-row" onclick={() => openSettings(item.route)}>
-                                    <Icon size={16} aria-hidden="true" />
-                                    <span class="nu-row-title">{item.label()}</span>
-                                </button>
-                            {/each}
+                    <div class="nu-chrome" style="display:flex;flex-direction:column;flex:1;min-height:0;padding-top:var(--nu-s-2);background:var(--nu-bg-0)">
+                        <div class="nu-list" style="flex:none;padding-bottom:var(--nu-s-1)">
+                            <SettingsShortcuts />
                         </div>
                         <CharacterList />
                     </div>
@@ -211,7 +213,13 @@
                         >
                             <UsersIcon size={20} aria-hidden="true" />{t.characters}
                         </button>
-                        <button type="button" onclick={() => settingsOpen.set(true)}>
+                        <button
+                            type="button"
+                            onclick={() => {
+                                SettingsMenuIndex.set(-1)
+                                settingsOpen.set(true)
+                            }}
+                        >
                             <SettingsIcon size={20} aria-hidden="true" />{t.settings}
                         </button>
                     </nav>
