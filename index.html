@@ -16,59 +16,97 @@
     <title>PocketRisu</title>
     <style>
       #preloading {
+        --ps-bg0: var(--risu-theme-darkbg, #18181b);
+        --ps-bg1: var(--risu-theme-bgcolor, #202024);
+        --ps-bg2: color-mix(in srgb, var(--ps-bg1) 92%, var(--risu-theme-textcolor, #f4f4f5));
+        --ps-t1: var(--risu-theme-textcolor, #f4f4f5);
+        --ps-t2: color-mix(in srgb, var(--risu-theme-textcolor2, #a1a1aa) 65%, var(--ps-t1));
+        --ps-t3: color-mix(in srgb, var(--risu-theme-textcolor2, #a1a1aa) 85%, var(--ps-t1));
+        --ps-line: color-mix(in srgb, var(--ps-t1) 9%, transparent);
+        --ps-accent: var(--risu-theme-primary, #3b82f6);
+        --ps-accent-soft: color-mix(in srgb, var(--ps-accent) 16%, transparent);
+        --ps-accent-text: color-mix(in srgb, var(--ps-accent) 60%, var(--ps-t1));
+
         position: fixed; inset: 0; z-index: 50; display: flex;
-        background: var(--risu-theme-darkbg, #18181b);
-        color: var(--risu-theme-textcolor, #f4f4f5);
-        font-family: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+        background: var(--ps-bg0); color: var(--ps-t1);
+        font: 14px/20px system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
         padding-top: env(safe-area-inset-top, 0px);
         overflow: hidden;
       }
       #preloading .ps-nav {
-        display: none; width: 272px; flex-shrink: 0; flex-direction: column; gap: 10px;
-        padding: 14px 12px; border-right: 1px solid color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 9%, transparent);
-        background: var(--risu-theme-darkbg, #18181b);
+        display: none; width: 272px; flex-shrink: 0; flex-direction: column;
+        border-right: 1px solid var(--ps-line); background: var(--ps-bg0);
       }
-      #preloading .ps-main {
-        flex: 1; min-width: 0; display: flex; flex-direction: column;
-        background: var(--risu-theme-bgcolor, #202024);
+      #preloading[data-nav-collapsed="1"] .ps-nav { display: none !important; }
+      #preloading .ps-nav-head {
+        height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; font-weight: 600;
       }
+      #preloading .ps-logo { width: 20px; height: 20px; border-radius: 4px; }
+      #preloading .ps-list { display: flex; flex-direction: column; padding: 0 8px; }
+      #preloading .ps-nav-item {
+        position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 4px 8px;
+        border-radius: 6px; font-size: 13px; color: var(--ps-t1);
+      }
+      #preloading .ps-nav-item.active { background: var(--ps-accent-soft); font-weight: 500; }
+      #preloading .ps-nav-item.active::before {
+        content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--ps-accent);
+      }
+      #preloading .ps-search {
+        margin: 8px 12px; height: 32px; padding: 0 12px; border-radius: 6px; background: var(--ps-bg2);
+        display: flex; align-items: center; gap: 8px; color: var(--ps-t3); font-size: 13px;
+      }
+      #preloading .ps-seg-bar { display: flex; align-items: center; padding: 0 12px 8px; }
+      #preloading .ps-seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--ps-bg2); border-radius: 6px; font-size: 12px; color: var(--ps-t2); }
+      #preloading .ps-seg span { height: 26px; line-height: 26px; padding: 0 8px; border-radius: 4px; }
+      #preloading .ps-seg span.on { background: var(--ps-bg1); color: var(--ps-t1); font-weight: 500; }
+      #preloading .ps-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--ps-bg1); }
       #preloading .ps-top {
-        height: 48px; flex-shrink: 0; display: flex; align-items: center; padding: 0 16px;
-        border-bottom: 1px solid color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 9%, transparent);
+        height: 48px; flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+        border-bottom: 1px solid var(--ps-line); font-weight: 600;
       }
       #preloading .ps-page {
-        width: 100%; max-width: 860px; margin: 0 auto; padding: 20px 16px;
-        display: flex; flex-direction: column; gap: 22px; flex: 1; overflow: hidden;
+        width: 100%; max-width: 860px; margin: 0 auto; padding: 16px;
+        display: flex; flex-direction: column; gap: 20px; flex: 1; overflow: hidden;
       }
+      #preloading .ps-h1 { font-size: 20px; line-height: 26px; font-weight: 600; margin: 0; }
+      #preloading .ps-h2 { font-size: 16px; line-height: 22px; font-weight: 600; margin: 0; }
       #preloading .ps-card {
-        display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 8px;
-        background: color-mix(in srgb, var(--risu-theme-bgcolor, #202024) 92%, var(--risu-theme-textcolor, #f4f4f5));
+        display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px; border-radius: 8px;
+        background: var(--ps-bg2);
       }
-      #preloading .ps-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
-      #preloading .ps-row { display: flex; align-items: center; gap: 10px; }
-      #preloading .ps-col { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+      #preloading .ps-cta {
+        width: 100%; height: 44px; border-radius: 6px; background: var(--ps-accent); color: #fff; opacity: 0.45;
+        display: flex; align-items: center; justify-content: center; font-weight: 500;
+      }
+      #preloading .ps-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 16px; }
+      #preloading .ps-row { display: flex; align-items: center; gap: 10px; min-height: 46px; }
+      #preloading .ps-col { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
       #preloading .ps-tabbar {
-        display: flex; height: calc(56px + env(safe-area-inset-bottom, 0px));
-        padding-bottom: env(safe-area-inset-bottom, 0px); flex-shrink: 0;
-        background: var(--risu-theme-darkbg, #18181b);
-        border-top: 1px solid color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 9%, transparent);
-        align-items: center; justify-content: space-around;
+        display: flex; flex-shrink: 0; border-top: 1px solid var(--ps-line); background: var(--ps-bg0);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
       }
+      #preloading .ps-tab {
+        flex: 1; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 2px; font-size: 12px; color: var(--ps-t2);
+      }
+      #preloading .ps-tab.active { color: var(--ps-accent-text); font-weight: 500; }
       #preloading .ps-b {
         border-radius: 6px;
-        background: color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 10%, transparent);
+        background: color-mix(in srgb, var(--ps-t1) 10%, transparent);
         animation: ps-pulse 1.5s ease-in-out infinite;
       }
       @keyframes ps-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
       @media (prefers-reduced-motion: reduce) { #preloading .ps-b { animation: none; opacity: 0.65; } }
       @media (min-width: 720px) {
         #preloading .ps-tabbar { display: none; }
-        #preloading .ps-page { padding: 24px; }
-        #preloading .ps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        #preloading .ps-page { padding: 24px; gap: 28px; }
+        #preloading .ps-card { flex-wrap: nowrap; gap: 16px; }
+        #preloading .ps-cta { width: auto; padding: 0 14px; height: 34px; flex-shrink: 0; }
+        #preloading .ps-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
       }
       @media (min-width: 1024px) {
         #preloading .ps-nav { display: flex; }
-        #preloading .ps-top { display: none; }
+        #preloading:not([data-nav-collapsed="1"]) .ps-top { display: none; }
       }
     </style>
     <script>
@@ -77,6 +115,8 @@
         if (c && c.bg) document.documentElement.style.setProperty('--risu-theme-bgcolor', c.bg);
         if (c && c.dark) document.documentElement.style.setProperty('--risu-theme-darkbg', c.dark);
         if (c && c.text) document.documentElement.style.setProperty('--risu-theme-textcolor', c.text);
+        if (c && c.text2) document.documentElement.style.setProperty('--risu-theme-textcolor2', c.text2);
+        if (c && c.primary) document.documentElement.style.setProperty('--risu-theme-primary', c.primary);
       } catch (e) {}
     </script>
   </head>
@@ -90,43 +130,85 @@
         </div>
       </noscript>
     </div>
-    <!-- Loading skeleton, replaced seamlessly when /src/main.ts mounts App -->
+    <!-- App-shell skeleton, replaced seamlessly when /src/main.ts mounts App -->
     <div id="preloading" aria-busy="true" aria-label="Loading PocketRisu">
-      <div class="ps-nav">
-        <div class="ps-b" style="height:20px;width:110px;margin-bottom:8px"></div>
-        <div class="ps-b" style="height:34px;width:100%"></div>
-        <div class="ps-b" style="height:32px;width:100%"></div>
-        <div class="ps-b" style="height:32px;width:92%"></div>
-        <div class="ps-b" style="height:32px;width:85%"></div>
-        <div class="ps-b" style="height:32px;width:95%"></div>
+      <div class="ps-nav" aria-hidden="true">
+        <div class="ps-nav-head">
+          <img class="ps-logo" src="/logo_32.png" alt="" />
+          <span>PocketRisu</span>
+        </div>
+        <div class="ps-list">
+          <div class="ps-nav-item active"><span data-i18n="home">홈</span></div>
+          <div class="ps-nav-item"><span data-i18n="shortcuts">빠른 설정</span><span style="margin-left:auto;color:var(--ps-t3);font-size:12px">3</span></div>
+        </div>
+        <div class="ps-search"><span data-i18n="search">캐릭터 검색…</span></div>
+        <div class="ps-seg-bar">
+          <div class="ps-seg"><span class="on" data-i18n="mine">내 순서</span><span data-i18n="recentOrder">최근순</span></div>
+        </div>
+        <div class="ps-list" style="gap:4px">
+          <div class="ps-nav-item"><div class="ps-b" style="width:28px;height:28px;flex-shrink:0"></div><div class="ps-b" style="height:14px;width:72%"></div></div>
+          <div class="ps-nav-item"><div class="ps-b" style="width:28px;height:28px;flex-shrink:0"></div><div class="ps-b" style="height:14px;width:60%"></div></div>
+          <div class="ps-nav-item"><div class="ps-b" style="width:28px;height:28px;flex-shrink:0"></div><div class="ps-b" style="height:14px;width:80%"></div></div>
+          <div class="ps-nav-item"><div class="ps-b" style="width:28px;height:28px;flex-shrink:0"></div><div class="ps-b" style="height:14px;width:64%"></div></div>
+        </div>
       </div>
       <div class="ps-main">
-        <div class="ps-top"><div class="ps-b" style="height:18px;width:96px"></div></div>
-        <div class="ps-page">
-          <div class="ps-b" style="height:24px;width:104px"></div>
-          <div class="ps-card">
-            <div class="ps-b" style="width:56px;height:56px;border-radius:8px;flex-shrink:0"></div>
-            <div class="ps-col">
-              <div class="ps-b" style="height:18px;width:48%"></div>
-              <div class="ps-b" style="height:13px;width:34%"></div>
-              <div class="ps-b" style="height:14px;width:86%"></div>
+        <div class="ps-top" aria-hidden="true"><span style="padding-left:8px">PocketRisu</span></div>
+        <div class="ps-page" aria-hidden="true">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <h1 class="ps-h1" data-i18n="continueTitle">이어 쓰기</h1>
+            <div class="ps-card">
+              <div class="ps-b" style="width:56px;height:56px;border-radius:8px;flex-shrink:0"></div>
+              <div class="ps-col" style="flex-basis:calc(100% - 68px)">
+                <div class="ps-b" style="height:18px;width:46%"></div>
+                <div class="ps-b" style="height:13px;width:32%"></div>
+                <div class="ps-b" style="height:14px;width:86%"></div>
+              </div>
+              <div class="ps-cta" data-i18n="continueChat">대화 이어가기</div>
             </div>
           </div>
-          <div class="ps-b" style="height:20px;width:88px"></div>
-          <div class="ps-grid">
-            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:62%"></div><div class="ps-b" style="height:12px;width:36%"></div></div></div>
-            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:54%"></div><div class="ps-b" style="height:12px;width:30%"></div></div></div>
-            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:70%"></div><div class="ps-b" style="height:12px;width:40%"></div></div></div>
-            <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:58%"></div><div class="ps-b" style="height:12px;width:32%"></div></div></div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <h2 class="ps-h2" data-i18n="recent">최근 대화</h2>
+            <div class="ps-grid">
+              <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:62%"></div><div class="ps-b" style="height:12px;width:34%"></div></div></div>
+              <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:54%"></div><div class="ps-b" style="height:12px;width:30%"></div></div></div>
+              <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:70%"></div><div class="ps-b" style="height:12px;width:38%"></div></div></div>
+              <div class="ps-row"><div class="ps-b" style="width:40px;height:40px;flex-shrink:0"></div><div class="ps-col"><div class="ps-b" style="height:15px;width:58%"></div><div class="ps-b" style="height:12px;width:32%"></div></div></div>
+            </div>
           </div>
         </div>
-        <div class="ps-tabbar">
-          <div class="ps-b" style="width:44px;height:28px"></div>
-          <div class="ps-b" style="width:44px;height:28px"></div>
-          <div class="ps-b" style="width:44px;height:28px"></div>
+        <div class="ps-tabbar" aria-hidden="true">
+          <div class="ps-tab active">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span data-i18n="home">홈</span>
+          </div>
+          <div class="ps-tab">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span data-i18n="characters">캐릭터</span>
+          </div>
+          <div class="ps-tab">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span data-i18n="settings">설정</span>
+          </div>
         </div>
       </div>
     </div>
+    <script>
+      try {
+        var pre = document.getElementById('preloading');
+        if (pre && localStorage.getItem('pocketrisu-newui-navCollapsed') === 'collapsed') {
+          pre.setAttribute('data-nav-collapsed', '1');
+        }
+        var lang = localStorage.getItem('risu-lang') || navigator.language || '';
+        if (!/^ko/i.test(lang) && pre) {
+          var en = { home: 'Home', shortcuts: 'Quick settings', search: 'Search characters…', mine: 'My order', recentOrder: 'Recent', continueTitle: 'Continue', continueChat: 'Continue chat', recent: 'Recent', characters: 'Characters', settings: 'Settings' };
+          pre.querySelectorAll('[data-i18n]').forEach(function (el) {
+            var k = el.getAttribute('data-i18n');
+            if (k && en[k]) el.textContent = en[k];
+          });
+        }
+      } catch (e) {}
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

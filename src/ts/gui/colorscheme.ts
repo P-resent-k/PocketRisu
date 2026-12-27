@@ -320,6 +320,8 @@ export function updateColorScheme(){
                 bg: colorScheme.bgcolor,
                 dark: colorScheme.darkbg,
                 text: colorScheme.textcolor,
+                text2: colorScheme.textcolor2,
+                primary: colorScheme.primary ?? defaultColorScheme.primary,
             }));
         } catch {}
         ColorSchemeTypeStore.set(colorScheme.type)

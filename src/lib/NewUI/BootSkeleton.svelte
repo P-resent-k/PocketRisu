@@ -1,8 +1,29 @@
 <script lang="ts">
-    // Initial boot skeleton matching the responsive Home shell geometry
-    // (phone < 720px / narrow 720-1023px / wide >= 1024px) so boot transitions
-    // directly into the Home screen without a jarring blank spinner screen.
+    // App-shell boot skeleton: renders real, predictable static chrome
+    // (brand, topbar, navigator controls, headings, bottom tab bar) while
+    // pulsing skeleton placeholders only for dynamic database content.
+    import './newui.css'
+    import {
+        ChevronRightIcon,
+        FolderCogIcon,
+        HomeIcon,
+        PanelLeftCloseIcon,
+        PanelLeftIcon,
+        PlusIcon,
+        SearchIcon,
+        SettingsIcon,
+        UsersIcon,
+    } from '@lucide/svelte'
     import { LoadingStatusState } from 'src/ts/stores.svelte'
+    import { nuState, readPref } from './nav.svelte'
+    import { getNewUiLabels } from './i18n'
+
+    const t = $derived(getNewUiLabels())
+    let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
+    const layout = $derived<'wide' | 'narrow' | 'phone'>(
+        viewportWidth < 720 ? 'phone' : viewportWidth < 1024 ? 'narrow' : 'wide'
+    )
+    const savedOrder = readPref('charOrder', 'mine') === 'recent' ? 'recent' : 'mine'
 
     const navRows = [74, 62, 82, 58, 70, 66, 78]
     const recentRows = [
@@ -15,253 +36,181 @@
     ]
 </script>
 
-<div class="boot-skel" role="status" aria-busy="true" aria-label={LoadingStatusState.text || 'Loading PocketRisu'}>
-    <aside class="boot-skel-nav" aria-hidden="true">
-        <div class="boot-skel-nav-head">
-            <span class="sk-box" style="width:20px;height:20px;border-radius:4px"></span>
-            <span class="sk-box" style="width:88px;height:16px"></span>
-        </div>
-        <div class="boot-skel-nav-body">
-            <span class="sk-box" style="width:100%;height:34px;margin-bottom:6px"></span>
-            <span class="sk-box" style="width:100%;height:34px;margin-bottom:10px"></span>
-            {#each navRows as widthPct, i (i)}
-                <div class="boot-skel-nav-row">
-                    <span class="sk-box" style="width:28px;height:28px;flex-shrink:0"></span>
-                    <span class="sk-box" style={`width:${widthPct}%;height:14px`}></span>
+<svelte:window bind:innerWidth={viewportWidth} />
+
+<div class="nu-root" data-layout={layout} role="status" aria-busy="true" aria-label={LoadingStatusState.text || 'Loading PocketRisu'}>
+    <div class="nu-shell">
+        {#if layout === 'wide' && !nuState.navCollapsed}
+            <nav class="nu-nav nu-chrome" aria-hidden="true">
+                <div class="nu-nav-head">
+                    <span class="nu-brand">
+                        <img class="nu-logo" src="/logo_32.png" alt="" />
+                        PocketRisu
+                    </span>
+                    <span class="nu-spacer"></span>
+                    <span class="nu-btn nu-btn-icon nu-inert"><PanelLeftCloseIcon size={18} /></span>
                 </div>
-            {/each}
-        </div>
-    </aside>
 
-    <div class="boot-skel-main">
-        <header class="boot-skel-top" aria-hidden="true">
-            <span class="sk-box" style="width:96px;height:18px"></span>
-        </header>
-
-        <div class="boot-skel-page" aria-hidden="true">
-            <section class="boot-skel-section">
-                <span class="sk-box" style="width:104px;height:24px"></span>
-                <div class="boot-skel-continue">
-                    <span class="sk-box" style="width:56px;height:56px;border-radius:8px;flex-shrink:0"></span>
-                    <div class="boot-skel-continue-text">
-                        <span class="sk-box" style="width:46%;height:18px"></span>
-                        <span class="sk-box" style="width:32%;height:13px"></span>
-                        <span class="sk-box" style="width:88%;height:14px;margin-top:2px"></span>
-                        <span class="sk-box" style="width:68%;height:14px"></span>
+                <div class="nu-list" style="padding-bottom:var(--nu-s-2)">
+                    <div class="nu-row nu-inert" aria-current="true">
+                        <HomeIcon size={16} />
+                        <span class="nu-row-title">{t.home}</span>
                     </div>
-                    <span class="sk-box boot-skel-cta"></span>
+                    <div class="nu-row nu-inert">
+                        <ChevronRightIcon size={16} />
+                        <span class="nu-row-title">{t.shortcuts}</span>
+                        <span class="nu-row-trail">3</span>
+                    </div>
                 </div>
-            </section>
 
-            <section class="boot-skel-section">
-                <span class="sk-box" style="width:88px;height:20px"></span>
-                <div class="boot-skel-grid">
-                    {#each recentRows as row, i (i)}
-                        <div class="boot-skel-recent-row">
-                            <span class="sk-box" style="width:40px;height:40px;flex-shrink:0"></span>
-                            <div class="boot-skel-recent-text">
-                                <span class="sk-box" style={`width:${row.title};height:15px`}></span>
-                                <span class="sk-box" style={`width:${row.meta};height:12px`}></span>
+                <div style="display:flex;flex-direction:column;min-height:0;flex:1">
+                    <div style="display:flex;flex-direction:column;gap:var(--nu-s-2);padding:0 var(--nu-s-3) var(--nu-s-2)">
+                        <div class="nu-field nu-inert">
+                            <SearchIcon size={16} />
+                            <span style="color:var(--nu-text-3)">{t.searchCharacters}</span>
+                        </div>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--nu-s-2)">
+                            <div class="nu-seg nu-inert">
+                                <button type="button" tabindex="-1" aria-pressed={savedOrder === 'mine'}>{t.orderMine}</button>
+                                <button type="button" tabindex="-1" aria-pressed={savedOrder === 'recent'}>{t.orderRecent}</button>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:4px">
+                                <span class="nu-btn nu-btn-icon nu-btn-sm nu-inert"><FolderCogIcon size={16} /></span>
+                                <span class="nu-btn nu-btn-icon nu-btn-sm nu-inert"><PlusIcon size={16} /></span>
                             </div>
                         </div>
-                    {/each}
-                </div>
-            </section>
-        </div>
+                    </div>
 
-        {#if LoadingStatusState.text}
-            <div class="boot-skel-status">
-                <span>{LoadingStatusState.text}</span>
-            </div>
+                    <div class="nu-list" style="overflow:hidden;flex:1">
+                        {#each navRows as widthPct, i (i)}
+                            <div class="nu-row nu-inert">
+                                <span class="boot-sk-box" style="width:28px;height:28px;flex-shrink:0"></span>
+                                <span class="boot-sk-box" style={`width:${widthPct}%;height:14px`}></span>
+                            </div>
+                        {/each}
+                    </div>
+                </div>
+
+                <div class="nu-nav-foot">
+                    <span class="nu-spacer"></span>
+                    <span class="nu-btn nu-btn-icon nu-inert"><SettingsIcon size={18} /></span>
+                </div>
+            </nav>
         {/if}
 
-        <nav class="boot-skel-tabbar" aria-hidden="true">
-            <span class="sk-box" style="width:46px;height:28px"></span>
-            <span class="sk-box" style="width:46px;height:28px"></span>
-            <span class="sk-box" style="width:46px;height:28px"></span>
-        </nav>
+        <div class="nu-main">
+            {#if layout !== 'wide' || nuState.navCollapsed}
+                <header class="nu-topbar nu-chrome" aria-hidden="true">
+                    {#if layout !== 'phone'}
+                        <span class="nu-btn nu-btn-icon nu-inert"><PanelLeftIcon size={18} /></span>
+                    {/if}
+                    <div class="nu-topbar-title" style="padding-left:var(--nu-s-2)">
+                        <strong>PocketRisu</strong>
+                    </div>
+                    <span class="nu-spacer"></span>
+                </header>
+            {/if}
+
+            <div class="nu-scroll nu-chrome" style="flex:1" aria-hidden="true">
+                <div class="nu-page">
+                    <section class="nu-section">
+                        <h1 class="nu-h1">{t.continueTitle}</h1>
+                        <div class="nu-continue">
+                            <span class="boot-sk-box" style="width:56px;height:56px;border-radius:var(--nu-r-md);flex-shrink:0"></span>
+                            <div class="nu-continue-text" style="gap:7px">
+                                <span class="boot-sk-box" style="width:46%;height:18px"></span>
+                                <span class="boot-sk-box" style="width:32%;height:13px"></span>
+                                <span class="boot-sk-box" style="width:88%;height:14px;margin-top:2px"></span>
+                                <span class="boot-sk-box" style="width:66%;height:14px"></span>
+                            </div>
+                            <span class="nu-btn nu-btn-primary nu-inert boot-sk-cta">{t.continueChat}</span>
+                        </div>
+                    </section>
+
+                    <section class="nu-section">
+                        <h2 class="nu-h2">{t.recent}</h2>
+                        <div class="nu-recent-grid">
+                            {#each recentRows as row, i (i)}
+                                <div class="nu-row nu-row-rich nu-inert">
+                                    <span class="boot-sk-box" style="width:40px;height:40px;flex-shrink:0"></span>
+                                    <span class="nu-row-main" style="gap:6px">
+                                        <span class="boot-sk-box" style={`width:${row.title};height:15px`}></span>
+                                        <span class="boot-sk-box" style={`width:${row.meta};height:12px`}></span>
+                                    </span>
+                                </div>
+                            {/each}
+                        </div>
+                    </section>
+                </div>
+            </div>
+
+            {#if LoadingStatusState.text}
+                <div class="boot-sk-status" class:boot-sk-status-phone={layout === 'phone'}>
+                    <span>{LoadingStatusState.text}</span>
+                </div>
+            {/if}
+
+            {#if layout === 'phone'}
+                <nav class="nu-tabbar nu-chrome" aria-hidden="true">
+                    <button type="button" tabindex="-1" class="nu-inert" aria-current="page">
+                        <HomeIcon size={20} />{t.home}
+                    </button>
+                    <button type="button" tabindex="-1" class="nu-inert">
+                        <UsersIcon size={20} />{t.characters}
+                    </button>
+                    <button type="button" tabindex="-1" class="nu-inert">
+                        <SettingsIcon size={20} />{t.settings}
+                    </button>
+                </nav>
+            {/if}
+        </div>
     </div>
 </div>
 
 <style>
-    .boot-skel {
-        --sk-bg-0: var(--risu-theme-darkbg, #18181b);
-        --sk-bg-1: var(--risu-theme-bgcolor, #202024);
-        --sk-bg-2: color-mix(in srgb, var(--sk-bg-1) 92%, var(--risu-theme-textcolor, #f4f4f5));
-        --sk-line: color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 9%, transparent);
-        --sk-fill: color-mix(in srgb, var(--risu-theme-textcolor, #f4f4f5) 10%, transparent);
-        --sk-muted: color-mix(in srgb, var(--risu-theme-textcolor2, #a1a1aa) 80%, var(--risu-theme-textcolor, #f4f4f5));
-
-        display: flex;
-        width: 100%;
-        height: 100%;
-        background: var(--sk-bg-0);
-        padding-top: env(safe-area-inset-top, 0px);
-        padding-left: env(safe-area-inset-left, 0px);
-        padding-right: env(safe-area-inset-right, 0px);
-        box-sizing: border-box;
-        overflow: hidden;
+    .nu-inert {
+        pointer-events: none;
+        user-select: none;
     }
 
-    .boot-skel-nav {
-        display: none;
-        width: 272px;
-        flex-shrink: 0;
-        flex-direction: column;
-        background: var(--sk-bg-0);
-        border-right: 1px solid var(--sk-line);
-    }
-    .boot-skel-nav-head {
-        height: 48px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 0 16px;
-        flex-shrink: 0;
-    }
-    .boot-skel-nav-body {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        padding: 8px 12px;
-        overflow: hidden;
-    }
-    .boot-skel-nav-row {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        height: 36px;
+    .boot-sk-cta {
+        opacity: 0.45;
     }
 
-    .boot-skel-main {
-        flex: 1;
-        min-width: 0;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        background: var(--sk-bg-1);
-        position: relative;
-    }
-    .boot-skel-top {
-        height: 48px;
-        flex-shrink: 0;
-        display: flex;
-        align-items: center;
-        padding: 0 16px;
-        border-bottom: 1px solid var(--sk-line);
-    }
-    .boot-skel-page {
-        width: 100%;
-        max-width: 860px;
-        margin: 0 auto;
-        padding: 20px 16px 32px;
-        display: flex;
-        flex-direction: column;
-        gap: 24px;
-        flex: 1;
-        overflow: hidden;
-    }
-    .boot-skel-section {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-    }
-    .boot-skel-continue {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 12px;
-        padding: 16px;
-        border-radius: 8px;
-        background: var(--sk-bg-2);
-    }
-    .boot-skel-continue-text {
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
-        flex: 1;
-        min-width: 0;
-        flex-basis: calc(100% - 56px - 12px);
-    }
-    .boot-skel-cta {
-        width: 100%;
-        height: 44px;
+    .boot-sk-box {
+        display: block;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--nu-text-1, #f4f4f5) 10%, transparent);
+        animation: boot-sk-pulse 1.5s ease-in-out infinite;
     }
 
-    .boot-skel-grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        gap: 12px 16px;
-    }
-    .boot-skel-recent-row {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        min-height: 48px;
-    }
-    .boot-skel-recent-text {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        flex: 1;
-        min-width: 0;
-    }
-
-    .boot-skel-status {
+    .boot-sk-status {
         position: absolute;
         left: 0;
         right: 0;
-        bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+        bottom: 20px;
         display: flex;
         justify-content: center;
         pointer-events: none;
     }
-    .boot-skel-status span {
+    .boot-sk-status-phone {
+        bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    }
+    .boot-sk-status span {
         font-size: 12px;
-        color: var(--sk-muted);
-        background: color-mix(in srgb, var(--sk-bg-0) 84%, transparent);
-        border: 1px solid var(--sk-line);
+        color: var(--nu-text-2);
+        background: color-mix(in srgb, var(--nu-bg-0) 86%, transparent);
+        border: 1px solid var(--nu-line);
         border-radius: 999px;
         padding: 4px 12px;
     }
 
-    .boot-skel-tabbar {
-        display: flex;
-        flex-shrink: 0;
-        height: calc(56px + env(safe-area-inset-bottom, 0px));
-        padding-bottom: env(safe-area-inset-bottom, 0px);
-        background: var(--sk-bg-0);
-        border-top: 1px solid var(--sk-line);
-        align-items: center;
-        justify-content: space-around;
-    }
-
-    .sk-box {
-        display: block;
-        border-radius: 6px;
-        background: var(--sk-fill);
-        animation: boot-sk-pulse 1.5s ease-in-out infinite;
-    }
     @keyframes boot-sk-pulse {
         0%, 100% { opacity: 0.45; }
         50% { opacity: 0.9; }
     }
+
     @media (prefers-reduced-motion: reduce) {
-        .sk-box { animation: none; opacity: 0.65; }
-    }
-
-    @media (min-width: 720px) {
-        .boot-skel-page { padding: 24px 24px 36px; gap: 28px; }
-        .boot-skel-continue { flex-wrap: nowrap; gap: 16px; }
-        .boot-skel-continue-text { flex-basis: auto; }
-        .boot-skel-cta { width: 112px; height: 34px; flex-shrink: 0; }
-        .boot-skel-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
-        .boot-skel-tabbar { display: none; }
-        .boot-skel-status { bottom: 20px; }
-    }
-
-    @media (min-width: 1024px) {
-        .boot-skel-nav { display: flex; }
-        .boot-skel-top { display: none; }
+        .boot-sk-box { animation: none; opacity: 0.65; }
     }
 </style>

@@ -171,6 +171,16 @@ const EN: NewUiLabels = {
     switchToClassic: 'Switch to Classic UI',
 }
 
+export function isKoreanLocale(): boolean {
+    const dbLang = DBState.db?.language
+    if (dbLang) return dbLang === 'ko'
+    try {
+        const cached = localStorage.getItem('risu-lang')
+        if (cached) return cached === 'ko'
+    } catch {}
+    return typeof navigator !== 'undefined' && /^ko/i.test(navigator.language || '')
+}
+
 export function getNewUiLabels(): NewUiLabels {
-    return DBState.db?.language === 'ko' ? KO : EN
+    return isKoreanLocale() ? KO : EN
 }
