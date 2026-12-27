@@ -192,20 +192,6 @@
     {:else}
         <div class="nu-inspector-body">
             <div class="nu-classic-embed">
-                {#if chara?.chats?.[chara.chatPage]}
-                    <div class="flex flex-col gap-1">
-                        <label class="text-[11px] text-textcolor2 px-1" for="nu-inspector-authors-note">
-                            {language.authorNote}
-                        </label>
-                        <textarea
-                            id="nu-inspector-authors-note"
-                            rows="3"
-                            bind:value={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].note}
-                            placeholder={t.authorsNotePlaceholder}
-                            class="w-full rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 text-xs text-textcolor resize-y outline-hidden focus:border-primary"
-                        ></textarea>
-                    </div>
-                {/if}
                 <ModelBind />
                 <PromptBind />
                 <PersonaBind />

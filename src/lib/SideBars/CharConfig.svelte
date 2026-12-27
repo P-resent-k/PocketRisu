@@ -1320,7 +1320,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         <ShInput autocomplete="off" bind:value={DBState.db.characters[$selectedCharID].nickname}/>
 
         <span class="text-textcolor">{language.depthPrompt}</span>
-        <div class="flex justify-center items-center">
+        <div class="flex justify-center items-center gap-2">
             <NumberInput bind:value={DBState.db.characters[$selectedCharID].depth_prompt.depth} className="w-12"/>
             <ShInput autocomplete="off" bind:value={DBState.db.characters[$selectedCharID].depth_prompt.prompt} className="flex-1"/>
         </div>

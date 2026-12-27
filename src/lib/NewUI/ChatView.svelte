@@ -118,7 +118,7 @@
 
         <!-- Keep ChatScreen mounted while browsing expanded character editor or
              sheet inspector so returning to chat never re-parses the message DOM. -->
-        <div style="display:flex;flex-direction:column;flex:1;min-height:0;min-width:0" class:hidden={nuState.charEdit}>
+        <div class="nu-chat-stage" class:nu-chat-stage-hidden={nuState.charEdit}>
             <header class="nu-topbar nu-chrome nu-chat-topbar">
                 {#if layout === 'phone'}
                     <button type="button" class="nu-btn nu-btn-icon" title={t.back} aria-label={t.back} onclick={() => deselectCharacter()}>

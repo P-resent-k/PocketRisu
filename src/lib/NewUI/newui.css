@@ -294,6 +294,8 @@
 .nu-root .nu-pill-model { background: var(--nu-bg-2); color: var(--nu-text-1); border-color: transparent; }
 
 /* ── Chat host (Classic ChatScreen rendered unchanged inside) ─ */
+.nu-root .nu-chat-stage { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.nu-root .nu-chat-stage.nu-chat-stage-hidden { display: none; }
 .nu-root .nu-chat-host { display: flex; flex: 1; min-height: 0; min-width: 0; position: relative; }
 /* Keep plugin floating buttons inside the chat column so they don't cover the top bar. */
 .nu-root .nu-chat-host div.fixed.top-4.right-4.z-50 { position: absolute; top: var(--nu-s-3); right: var(--nu-s-4); }
@@ -376,8 +378,18 @@
 }
 .nu-root .nu-inspector-sub { display: flex; justify-content: flex-end; padding: var(--nu-s-2) var(--nu-s-3) 0; flex-shrink: 0; }
 
-.nu-root .nu-charedit { min-width: 0; overflow-wrap: anywhere; }
-.nu-root .nu-charedit-panel { padding: var(--nu-s-2) var(--nu-s-3); }
+.nu-root .nu-charedit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nu-s-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nu-root .nu-charedit-panel { padding: var(--nu-s-2) var(--nu-s-3) var(--nu-s-5); }
+/* Unify vertical section rhythm across all CharConfig tabs (Scripts, Advanced, Display, TTS). */
+.nu-root .nu-charedit > span.text-textcolor:not(:first-child) {
+  margin-top: var(--nu-s-3);
+}
 .nu-root .nu-charedit .truncate.shrink-0 { flex-shrink: 1; min-width: 0; }
 
 /* ── Home ─────────────────────────────────────────────────── */
