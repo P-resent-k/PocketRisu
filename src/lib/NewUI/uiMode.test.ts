@@ -10,34 +10,32 @@ import {
 describe('NewUI uiMode per-device preference', () => {
     beforeEach(() => {
         localStorage.clear()
-        setUiModePreference('auto')
+        setUiModePreference('new')
     })
 
-    it('parses stored preferences with safe fallback to auto', () => {
-        expect(parseUiModePreference(null)).toBe('auto')
-        expect(parseUiModePreference(undefined)).toBe('auto')
-        expect(parseUiModePreference('unknown')).toBe('auto')
-        expect(parseUiModePreference('auto')).toBe('auto')
+    it('defaults to new on all devices unless classic is explicitly stored', () => {
+        expect(parseUiModePreference(null)).toBe('new')
+        expect(parseUiModePreference(undefined)).toBe('new')
+        expect(parseUiModePreference('auto')).toBe('new')
+        expect(parseUiModePreference('unknown')).toBe('new')
         expect(parseUiModePreference('new')).toBe('new')
         expect(parseUiModePreference('classic')).toBe('classic')
     })
 
-    it('resolves auto to new on mobile/RisuFold devices and classic on PC', () => {
-        expect(resolveUiMode('auto', true)).toBe('new')
-        expect(resolveUiMode('auto', false)).toBe('classic')
-        expect(resolveUiMode('new', false)).toBe('new')
-        expect(resolveUiMode('classic', true)).toBe('classic')
+    it('resolves new vs classic cleanly', () => {
+        expect(resolveUiMode('new')).toBe('new')
+        expect(resolveUiMode('classic')).toBe('classic')
     })
 
     it('persists explicit device choice in localStorage', () => {
-        setUiModePreference('new')
-        expect(localStorage.getItem(UI_MODE_KEY)).toBe('new')
-        expect(uiMode.preference).toBe('new')
-        expect(uiMode.effective).toBe('new')
-
         setUiModePreference('classic')
         expect(localStorage.getItem(UI_MODE_KEY)).toBe('classic')
         expect(uiMode.preference).toBe('classic')
         expect(uiMode.effective).toBe('classic')
+
+        setUiModePreference('new')
+        expect(localStorage.getItem(UI_MODE_KEY)).toBe('new')
+        expect(uiMode.preference).toBe('new')
+        expect(uiMode.effective).toBe('new')
     })
 })

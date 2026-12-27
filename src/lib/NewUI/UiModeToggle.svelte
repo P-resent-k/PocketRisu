@@ -5,7 +5,6 @@
     const t = $derived(getNewUiLabels())
 
     const options = $derived<{ value: UiModePreference; label: string }[]>([
-        { value: 'auto', label: t.uiModeAuto },
         { value: 'new', label: t.uiModeNew },
         { value: 'classic', label: t.uiModeClassic },
     ])

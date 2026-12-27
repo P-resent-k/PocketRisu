@@ -97,7 +97,19 @@
         animation: ps-pulse 1.5s ease-in-out infinite;
       }
       @keyframes ps-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
-      @media (prefers-reduced-motion: reduce) { #preloading .ps-b { animation: none; opacity: 0.65; } }
+      #preloading[data-ui-mode="classic"] .ps-nav,
+      #preloading[data-ui-mode="classic"] .ps-main { display: none !important; }
+      #preloading .ps-classic {
+        display: none; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+        background: var(--ps-bg0); color: var(--ps-t1); font-size: 16px;
+      }
+      #preloading[data-ui-mode="classic"] .ps-classic { display: flex; }
+      #preloading .ps-spin {
+        width: 20px; height: 20px; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--ps-t1) 25%, transparent);
+        border-top-color: var(--ps-t1); animation: ps-rot 0.8s linear infinite;
+      }
+      @keyframes ps-rot { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) { #preloading .ps-b { animation: none; opacity: 0.65; } #preloading .ps-spin { animation: none; } }
       @media (min-width: 720px) {
         #preloading .ps-tabbar { display: none; }
         #preloading .ps-page { padding: 24px; gap: 28px; }
@@ -203,10 +215,20 @@
           </div>
         </div>
       </div>
+      <div class="ps-classic" aria-hidden="true">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div class="ps-spin"></div>
+          <span>Loading...</span>
+        </div>
+        <span style="font-size:13px;color:var(--ps-t2)">Loading PocketRisu...</span>
+      </div>
     </div>
     <script>
       try {
         var pre = document.getElementById('preloading');
+        if (pre && localStorage.getItem('pocketrisu-ui-mode') === 'classic') {
+          pre.setAttribute('data-ui-mode', 'classic');
+        }
         if (pre && localStorage.getItem('pocketrisu-newui-navCollapsed') === 'collapsed') {
           pre.setAttribute('data-nav-collapsed', '1');
         }

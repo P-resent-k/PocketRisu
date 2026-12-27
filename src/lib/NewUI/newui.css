@@ -105,6 +105,10 @@
   outline: 2px solid var(--nu-accent-text);
   outline-offset: 2px;
 }
+.nu-root textarea.outline-hidden:focus-visible,
+.nu-root input.outline-hidden:focus-visible {
+  outline: none;
+}
 
 /* ── Shell ─────────────────────────────────────────────────── */
 .nu-root .nu-shell { display: flex; flex: 1; min-width: 0; min-height: 0; position: relative; }
@@ -306,7 +310,16 @@
 .nu-root .nu-chat-host .plugin-compat-items-stretch > button,
 .nu-root .nu-chat-host .plugin-compat-items-stretch > div[class*="w-9"] { border-radius: var(--nu-r-sm); }
 .nu-root .nu-chat-host .plugin-compat-items-stretch .button-icon-send { border-radius: var(--nu-r-sm); }
-.nu-root .nu-chat-host .plugin-compat-items-stretch textarea { font-size: var(--nu-text-md); line-height: var(--nu-lh-md); }
+.nu-root .nu-chat-host .plugin-compat-items-stretch textarea {
+  font-size: var(--nu-text-md);
+  line-height: var(--nu-lh-md);
+  outline: none;
+}
+.nu-root .nu-chat-host .plugin-compat-items-stretch textarea:focus,
+.nu-root .nu-chat-host .plugin-compat-items-stretch textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .nu-root .nu-chat-host .default-chat-screen .sticky.bottom-0 {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
