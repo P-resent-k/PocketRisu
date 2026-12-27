@@ -44,24 +44,39 @@ export async function loadData() {
     if (!loaded) {
         try {
             applyEarlyLanguage()
-            // A started RisuAI account import will replace all data, so the
-            // app shows only its screen until it ends. When the status cannot
-            // be read the boot goes on; the server still refuses every write.
-            try {
-                if ((await forageStorage.getRisuAccountImportStatus()).blocking) {
-                    accountImportBlocking.set(true)
-                    return
-                }
-            } catch (error) {
-                console.warn('[bootstrap] account import status failed:', error)
-            }
+            await forageStorage.Init()
             const rapidCBSInit = loadRapidCBS()
+            LoadingStatusState.text = "Loading Local Save File..."
+            // Run account-import status check and database.bin read in parallel
+            // after storage Init (NodeStorage.checkAuth() shares a single
+            // /api/test_auth -> /api/session preflight across concurrent calls).
+            // A started RisuAI account import will replace all data, so if
+            // blocking=true we discard the in-flight DB read and show only the
+            // import screen. When the status cannot be read the boot goes on;
+            // the server still refuses every write.
+            const importStatusPromise = forageStorage.getRisuAccountImportStatus()
+                .catch((error) => {
+                    console.warn('[bootstrap] account import status failed:', error)
+                    return null
+                })
+            const dbReadPromise: Promise<{ ok: true; value: Uint8Array | null } | { ok: false; error: unknown }> =
+                (forageStorage.getItem('database/database.bin') as unknown as Promise<Uint8Array | null>)
+                    .then(
+                        (value) => ({ ok: true as const, value }),
+                        (error) => ({ ok: false as const, error }),
+                    )
+            const importStatus = await importStatusPromise
+            if (importStatus?.blocking) {
+                accountImportBlocking.set(true)
+                return
+            }
             let createdFreshDatabase = false
             {
-                await forageStorage.Init()
-
-                LoadingStatusState.text = "Loading Local Save File..."
-                let gotStorage: Uint8Array = await forageStorage.getItem('database/database.bin') as unknown as Uint8Array
+                const dbReadResult = await dbReadPromise
+                if ('error' in dbReadResult) {
+                    throw dbReadResult.error
+                }
+                let gotStorage: Uint8Array = dbReadResult.value as Uint8Array
                 LoadingStatusState.text = "Decoding Local Save File..."
                 if (checkNullish(gotStorage)) {
                     createdFreshDatabase = true

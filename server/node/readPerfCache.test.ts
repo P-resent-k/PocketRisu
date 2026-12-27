@@ -67,8 +67,8 @@ afterAll(async () => {
     await Promise.allSettled(servers.map((s) => s.cleanup()))
 })
 
-async function boot() {
-    const srv = await spawnServer()
+async function boot(opts: Parameters<typeof spawnServer>[0] = {}) {
+    const srv = await spawnServer(opts)
     servers.push(srv)
     const client = await createClient(srv.port, srv.password)
     const loginRes = await fetch(`http://127.0.0.1:${srv.port}/api/login`, {
@@ -100,6 +100,7 @@ describe('Phase 1 server read cache and batch read', () => {
             'accept-encoding': 'gzip, deflate, br',
         })
         expect(br1.status).toBe(200)
+        expect(br1.headers['cache-control']).toBe('private, no-store')
         expect(br1.headers['content-encoding']).toBe('br')
         expect(String(br1.headers['vary'] ?? '').toLowerCase()).toContain('accept-encoding')
         const etag1 = String(br1.headers['x-db-etag'] ?? '')
@@ -122,6 +123,7 @@ describe('Phase 1 server read cache and batch read', () => {
             'accept-encoding': 'gzip, deflate',
         })
         expect(gz1.status).toBe(200)
+        expect(gz1.headers['cache-control']).toBe('private, no-store')
         expect(gz1.headers['content-encoding']).toBe('gzip')
         expect(String(gz1.headers['vary'] ?? '').toLowerCase()).toContain('accept-encoding')
         expect(gz1.headers['x-db-etag']).toBe(etag1)
@@ -144,6 +146,7 @@ describe('Phase 1 server read cache and batch read', () => {
             'accept-encoding': 'identity',
         })
         expect(rawRead.status).toBe(200)
+        expect(rawRead.headers['cache-control']).toBe('private, no-store')
         expect(rawRead.headers['content-encoding']).toBeUndefined()
         expect(rawRead.headers['x-db-etag']).toBe(etag1)
         const decodedRaw = utils.normalizeJSON(await utils.decodeRisuSave(rawRead.body)) as any
@@ -156,6 +159,7 @@ describe('Phase 1 server read cache and batch read', () => {
             'accept-encoding': 'gzip',
         })
         expect(notModified.status).toBe(304)
+        expect(notModified.headers['cache-control']).toBe('private, no-store')
 
         // Mutate database via /api/patch and verify cache invalidates immediately.
         const expectedHash = utils.calculateHash(decodedRaw).toString(16)
@@ -254,5 +258,94 @@ describe('Phase 1 server read cache and batch read', () => {
         expect(capped.truncated).toBe(true)
         expect(Buffer.from(capped.items[hex(k1)]!, 'base64').toString('utf-8')).toBe('{"v":1}')
         expect(Object.prototype.hasOwnProperty.call(capped.items, hex(kBig))).toBe(false)
+    })
+
+    test('GET /api/read serves fast q1 Brotli fallback before debounce, upgrades to async pre-compressed q5, and drops stale generations', async () => {
+        const { srv, client, token } = await boot({
+            env: { RISU_DB_PRECOMPRESS_DEBOUNCE_MS: '80' },
+        })
+
+        // Build a highly compressible payload (~200 KB of varied repeated prose)
+        // so q5 produces strictly smaller Brotli bytes than fast q1.
+        const corpus = Array.from(
+            { length: 1600 },
+            (_, i) => `Section ${i % 37}: PocketRisu roleplay memory entry #${i} with narrative context alpha-beta-gamma-${i % 19}.`,
+        ).join('\n')
+
+        const writeRes = await client.fetch('/api/write', {
+            method: 'POST',
+            headers: {
+                'file-path': DB_KEY_HEX,
+                'content-type': 'application/octet-stream',
+            },
+            body: encodeDb({ username: 'PrecompressUser', note: corpus }),
+        })
+        expect(writeRes.status).toBe(200)
+
+        // Immediate read before 80ms debounce -> hits fast async q1 fallback.
+        const fastRes = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'br',
+        })
+        expect(fastRes.status).toBe(200)
+        expect(fastRes.headers['cache-control']).toBe('private, no-store')
+        expect(fastRes.headers['content-encoding']).toBe('br')
+        const etag1 = String(fastRes.headers['x-db-etag'] ?? '')
+        expect(etag1.length).toBeGreaterThan(0)
+        const fastDecoded = utils.normalizeJSON(await utils.decodeRisuSave(zlib.brotliDecompressSync(fastRes.body))) as any
+        expect(fastDecoded.username).toBe('PrecompressUser')
+        expect(fastDecoded.note).toBe(corpus)
+
+        // Wait for debounced background async q5 pre-compression to finish and replace snapshot.br.
+        let upgraded: RawHttpResult | null = null
+        const deadline = Date.now() + 3000
+        while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 60))
+            const nextRes = await rawRequest(srv.port, 'GET', '/api/read', {
+                'risu-auth': token,
+                'file-path': DB_KEY_HEX,
+                'accept-encoding': 'br',
+            })
+            expect(nextRes.status).toBe(200)
+            expect(nextRes.headers['cache-control']).toBe('private, no-store')
+            expect(nextRes.headers['x-db-etag']).toBe(etag1)
+            if (nextRes.body.length < fastRes.body.length) {
+                upgraded = nextRes
+                break
+            }
+        }
+        expect(upgraded, 'expected background async q5 Brotli to replace fast q1 cache').not.toBeNull()
+        const upgradedDecoded = utils.normalizeJSON(await utils.decodeRisuSave(zlib.brotliDecompressSync(upgraded!.body))) as any
+        expect(upgradedDecoded.username).toBe('PrecompressUser')
+        expect(upgradedDecoded.note).toBe(corpus)
+
+        // Rapid patch invalidates generation so stale pre-compression cannot overwrite new DB.
+        const expectedHash = utils.calculateHash(upgradedDecoded).toString(16)
+        const patchRes = await client.fetch('/api/patch', {
+            method: 'POST',
+            headers: {
+                'file-path': DB_KEY_HEX,
+                'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+                expectedHash,
+                patch: [{ op: 'replace', path: '/username', value: 'UpdatedUser' }],
+            }),
+        })
+        expect(patchRes.status).toBe(200)
+
+        // Wait past debounce and confirm pre-compressed response reflects UpdatedUser (not stale PrecompressUser).
+        await new Promise((r) => setTimeout(r, 200))
+        const afterPatch = await rawRequest(srv.port, 'GET', '/api/read', {
+            'risu-auth': token,
+            'file-path': DB_KEY_HEX,
+            'accept-encoding': 'br',
+        })
+        expect(afterPatch.status).toBe(200)
+        expect(afterPatch.headers['cache-control']).toBe('private, no-store')
+        expect(afterPatch.headers['x-db-etag']).not.toBe(etag1)
+        const afterDecoded = utils.normalizeJSON(await utils.decodeRisuSave(zlib.brotliDecompressSync(afterPatch.body))) as any
+        expect(afterDecoded.username).toBe('UpdatedUser')
     })
 })

@@ -181,11 +181,28 @@ const databasePatchHashCache = createPatchHashCache(calculateHash);
 let dbEtag = null;
 
 // Reference-keyed cache for the stripped client database.bin response (raw msgpack,
-// MD5 ETag, and pre-gzipped bytes). Any mutation that swaps or invalidates
+// MD5 ETag, and pre-compressed bytes). Any mutation that swaps or invalidates
 // dbCache[DB_HEX_KEY] automatically misses because dbRef !== dbObj.
 let encodedDbSnapshot = null;
+let encodedDbSnapshotGen = 0;
+let encodedDbPrecompressTimer = null;
+const DB_PRECOMPRESS_DEBOUNCE_MS = (() => {
+    const raw = process.env.RISU_DB_PRECOMPRESS_DEBOUNCE_MS;
+    if (raw === undefined || raw === '') return 1500;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 1500;
+})();
+
+function cancelEncodedDbPrecompressTimer() {
+    if (encodedDbPrecompressTimer) {
+        clearTimeout(encodedDbPrecompressTimer);
+        encodedDbPrecompressTimer = null;
+    }
+}
 
 function invalidateEncodedDbSnapshot() {
+    encodedDbSnapshotGen += 1;
+    cancelEncodedDbPrecompressTimer();
     encodedDbSnapshot = null;
 }
 
@@ -193,10 +210,86 @@ function getEncodedClientDbSnapshot(databaseObject) {
     if (encodedDbSnapshot && encodedDbSnapshot.dbRef === databaseObject) {
         return encodedDbSnapshot;
     }
+    encodedDbSnapshotGen += 1;
+    cancelEncodedDbPrecompressTimer();
     const raw = Buffer.from(encodeRisuSaveLegacy(databaseObject));
     const etag = computeBufferEtag(raw);
-    encodedDbSnapshot = { dbRef: databaseObject, raw, etag, gzip: null, br: null };
+    encodedDbSnapshot = {
+        dbRef: databaseObject,
+        gen: encodedDbSnapshotGen,
+        raw,
+        etag,
+        gzip: null,
+        br: null,
+        brQuality: 0,
+        brFastPromise: null,
+        brPrecompressInFlight: false,
+    };
     return encodedDbSnapshot;
+}
+
+function compressBrotliAsync(buffer, quality) {
+    return new Promise((resolve, reject) => {
+        zlib.brotliCompress(
+            buffer,
+            {
+                params: {
+                    [zlib.constants.BROTLI_PARAM_QUALITY]: quality,
+                },
+            },
+            (err, compressed) => {
+                if (err) reject(err);
+                else resolve(compressed);
+            },
+        );
+    });
+}
+
+function runAsyncDbBrotliPrecompress(targetDbRef) {
+    if (typeof zlib.brotliCompress !== 'function') return;
+    if (!targetDbRef || dbCache[DB_HEX_KEY] !== targetDbRef) return;
+    let snapshot;
+    try {
+        snapshot = getEncodedClientDbSnapshot(targetDbRef);
+    } catch {
+        return;
+    }
+    if (snapshot.br && snapshot.brQuality >= 5) return;
+    if (snapshot.brPrecompressInFlight) return;
+    snapshot.brPrecompressInFlight = true;
+    const gen = snapshot.gen;
+    const raw = snapshot.raw;
+    compressBrotliAsync(raw, 5)
+        .then((compressed) => {
+            if (
+                encodedDbSnapshot === snapshot &&
+                snapshot.gen === gen &&
+                dbCache[DB_HEX_KEY] === targetDbRef
+            ) {
+                snapshot.br = compressed;
+                snapshot.brQuality = 5;
+            }
+        })
+        .catch((err) => {
+            logger.warn('[Read] Async Brotli q5 pre-compression failed', err);
+        })
+        .finally(() => {
+            snapshot.brPrecompressInFlight = false;
+        });
+}
+
+function scheduleEncodedDbPrecompress(databaseObject) {
+    if (typeof zlib.brotliCompress !== 'function' || !databaseObject) return;
+    const targetDbRef = databaseObject;
+    cancelEncodedDbPrecompressTimer();
+    const timer = setTimeout(() => {
+        if (encodedDbPrecompressTimer === timer) {
+            encodedDbPrecompressTimer = null;
+        }
+        runAsyncDbBrotliPrecompress(targetDbRef);
+    }, DB_PRECOMPRESS_DEBOUNCE_MS);
+    if (typeof timer.unref === 'function') timer.unref();
+    encodedDbPrecompressTimer = timer;
 }
 
 function getEncodedClientDbGzip(snapshot) {
@@ -206,15 +299,33 @@ function getEncodedClientDbGzip(snapshot) {
     return snapshot.gzip;
 }
 
-function getEncodedClientDbBrotli(snapshot) {
-    if (!snapshot.br) {
-        snapshot.br = zlib.brotliCompressSync(snapshot.raw, {
-            params: {
-                [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
-            },
-        });
+async function getEncodedClientDbBrotliAsync(snapshot) {
+    if (snapshot.br) {
+        if (snapshot.brQuality < 5 && !snapshot.brPrecompressInFlight && !encodedDbPrecompressTimer) {
+            scheduleEncodedDbPrecompress(snapshot.dbRef);
+        }
+        return snapshot.br;
     }
-    return snapshot.br;
+    // Pre-compressed q5 bytes are not ready yet: serve a non-blocking fast q1
+    // response immediately and arm background q5 pre-compression for later reads.
+    if (!snapshot.brFastPromise) {
+        const gen = snapshot.gen;
+        snapshot.brFastPromise = compressBrotliAsync(snapshot.raw, 1)
+            .then((compressed) => {
+                if (encodedDbSnapshot === snapshot && snapshot.gen === gen && snapshot.brQuality < 1) {
+                    snapshot.br = compressed;
+                    snapshot.brQuality = 1;
+                }
+                return snapshot.brQuality >= 5 && snapshot.br ? snapshot.br : compressed;
+            })
+            .finally(() => {
+                snapshot.brFastPromise = null;
+            });
+    }
+    if (!snapshot.brPrecompressInFlight && !encodedDbPrecompressTimer) {
+        scheduleEncodedDbPrecompress(snapshot.dbRef);
+    }
+    return await snapshot.brFastPromise;
 }
 
 function clientAcceptsEncoding(req, encoding) {
@@ -690,6 +801,7 @@ async function loadDbCacheIfMissing({ createBackup = false } = {}) {
     // its entry is carried across the rebuild (carryUnlistedChatPosts).
     const dbObj = await initChatStoreFromDisk(await decodeDatabaseWithPersistentChatIds(raw, { createBackup }));
     dbCache[DB_HEX_KEY] = normalizeJSON(stripDatabaseForClient(dbObj, { reconcileManifests: true }));
+    scheduleEncodedDbPrecompress(dbCache[DB_HEX_KEY]);
     return true;
 }
 
@@ -5019,13 +5131,14 @@ app.get('/api/read', async (req, res, next) => {
                     return next(e);
                 }
                 dbEtag = snapshot.etag;
+                res.setHeader('Cache-Control', 'private, no-store');
                 if (req.headers['if-none-match'] === dbEtag) {
                     return res.status(304).end();
                 }
                 res.setHeader('x-db-etag', dbEtag);
                 res.setHeader('Content-Type', 'application/octet-stream');
-                if (typeof zlib.brotliCompressSync === 'function' && clientAcceptsEncoding(req, 'br')) {
-                    const br = getEncodedClientDbBrotli(snapshot);
+                if (typeof zlib.brotliCompress === 'function' && clientAcceptsEncoding(req, 'br')) {
+                    const br = await getEncodedClientDbBrotliAsync(snapshot);
                     res.setHeader('Content-Encoding', 'br');
                     res.setHeader('Vary', 'Accept-Encoding');
                     res.setHeader('Content-Length', String(br.length));
@@ -5516,6 +5629,7 @@ app.post('/api/write', async (req, res, next) => {
                 // cost one full decode after every full write.
                 if (persistedView) {
                     dbCache[DB_HEX_KEY] = persistedView;
+                    scheduleEncodedDbPrecompress(persistedView);
                 } else {
                     delete dbCache[DB_HEX_KEY];
                     invalidateEncodedDbSnapshot();
@@ -5879,6 +5993,7 @@ app.post('/api/patch', async (req, res, next) => {
             patchStage = 'etag';
             if (decodedKey === 'database/database.bin') {
                 dbEtag = getEncodedClientDbSnapshot(dbCache[filePath]).etag;
+                scheduleEncodedDbPrecompress(dbCache[filePath]);
             }
             timings.etagMs = lap();
             timings.totalMs = Math.round(performance.now() - patchStartedAt);
@@ -6016,6 +6131,7 @@ app.patch('/api/asset-manifests/owner/:kind/:ownerId', async (req, res, next) =>
             // pre-edit etag must conflict instead of reconciling its stale
             // inline asset list over this manifest revision.
             dbEtag = getEncodedClientDbSnapshot(nextDatabase).etag;
+            scheduleEncodedDbPrecompress(nextDatabase);
             scheduleDatabasePersist('asset-manifest');
             return enriched;
         });
