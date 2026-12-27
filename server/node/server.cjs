@@ -5037,6 +5037,10 @@ app.post('/api/read/batch', async (req, res, next) => {
     if (!Array.isArray(rawPaths) || rawPaths.length === 0 || rawPaths.length > BATCH_READ_MAX_PATHS) {
         return res.status(400).json({ error: `paths must be an array of 1-${BATCH_READ_MAX_PATHS} hex keys` });
     }
+    const rawMaxItemBytes = req.body?.maxItemBytes;
+    const maxItemBytes = (typeof rawMaxItemBytes === 'number' && Number.isFinite(rawMaxItemBytes) && rawMaxItemBytes > 0)
+        ? Math.min(Math.floor(rawMaxItemBytes), BATCH_READ_MAX_BYTES)
+        : BATCH_READ_MAX_BYTES;
     try {
         const items = Object.create(null);
         let totalBytes = 0;
@@ -5061,11 +5065,11 @@ app.post('/api/read/batch', async (req, res, next) => {
                 items[filePath] = null;
                 continue;
             }
-            if (totalBytes + value.length > BATCH_READ_MAX_BYTES && totalBytes > 0) {
+            if (value.length > maxItemBytes) {
                 truncated = true;
                 continue;
             }
-            if (value.length > BATCH_READ_MAX_BYTES) {
+            if (totalBytes + value.length > BATCH_READ_MAX_BYTES && totalBytes > 0) {
                 truncated = true;
                 continue;
             }

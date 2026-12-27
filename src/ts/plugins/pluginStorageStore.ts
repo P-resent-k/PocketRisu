@@ -29,8 +29,8 @@ import { encodeStorageKeyComponent } from "../storage/persistentKv";
 const KV_PREFIX = "plugin-storage/";
 const DEFAULT_CACHE_CAP = 64 * 1024 * 1024;
 const WARM_MAX_KEY_BYTES = 256 * 1024;
-const WARM_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
-const WARM_MAX_KEYS = 200;
+const WARM_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+const WARM_MAX_KEYS = 2000;
 const SYNC_WRITE_ATTEMPTS = 3;
 const SYNC_WRITE_BACKOFF_MS = 500;
 const INDEX_STALE_MS = 30_000;
@@ -93,9 +93,23 @@ let refreshing: Promise<void> | null = null;
 // Keys whose stored value did not parse. They stay in the server index, so
 // without this the preload top-up would re-fetch them on every refresh.
 let unparseable = new Set<string>();
+// Recently confirmed server-side misses (key -> timestamp ms), bounded by
+// INDEX_STALE_MS so repeated probes of absent keys avoid /api/read storms while
+// still letting cross-device writes surface after refreshIndex() or TTL expiry.
+let negativeCache = new Map<string, number>();
 let warmPromise: Promise<void> | null = null;
 let warmKeysInFlight = new Set<string>();
 let inflightReads = new Map<string, Promise<any | null>>();
+
+function isNegativeCached(key: string): boolean {
+    const ts = negativeCache.get(key);
+    if (ts === undefined) return false;
+    if (Date.now() - ts >= INDEX_STALE_MS) {
+        negativeCache.delete(key);
+        return false;
+    }
+    return true;
+}
 
 // Per-key write ordering: ONE mechanism for the async and the sync API.
 // Every write becomes an intent appended to the key's FIFO; a single worker
@@ -211,7 +225,10 @@ function maybeWarmSmallKeys() {
     if (candidates.length < 2) return;
     const trackedKeys = new Set(candidates.map((c) => c.key));
     warmKeysInFlight = trackedKeys;
-    warmPromise = (forageStorage as any).getItemsBatch(candidates.map((c) => c.kvKey))
+    warmPromise = (forageStorage as any).getItemsBatch(
+        candidates.map((c) => c.kvKey),
+        { maxItemBytes: WARM_MAX_KEY_BYTES, fetchOmitted: false }
+    )
         .then((batchMap: Map<string, Buffer | null>) => {
             if (!batchMap) return;
             for (const { key, kvKey } of candidates) {
@@ -222,6 +239,7 @@ function maybeWarmSmallKeys() {
                 try {
                     const value = JSON.parse(text);
                     unparseable.delete(key);
+                    negativeCache.delete(key);
                     index.set(key, data.length);
                     cacheSet(key, value, data.length, contentHash(text));
                 } catch {
@@ -261,6 +279,7 @@ export async function refreshIndex(): Promise<void> {
         initPromise = null;
         await init();
         tombstones = new Set();
+        negativeCache.clear();
         for (const key of [...cache.keys()]) {
             if (!index.has(key) && !pendingOp(key)) cacheDelete(key);
         }
@@ -315,6 +334,7 @@ export async function getItem(key: string): Promise<any | null> {
     // other index miss is read anyway: a miss is cheap and the key may have
     // been written by another device since the index was fetched.
     if (tombstones.has(key)) return null;
+    if (!index.has(key) && isNegativeCached(key)) return null;
     if (warmPromise && warmKeysInFlight.has(key)) {
         await warmPromise;
         const warmedPending = pendingOp(key);
@@ -333,6 +353,7 @@ export async function getItem(key: string): Promise<any | null> {
         if (!data || data.length === 0) {
             index.delete(key);
             knownHashes.delete(key);
+            if (!pendingOp(key)) negativeCache.set(key, Date.now());
             return null;
         }
         let value: any;
@@ -346,6 +367,7 @@ export async function getItem(key: string): Promise<any | null> {
             return null;
         }
         unparseable.delete(key);
+        negativeCache.delete(key);
         index.set(key, data.length);
         if (!pendingOp(key) && !tombstones.has(key)) {
             cacheSet(key, value, data.length, contentHash(text));
@@ -448,6 +470,7 @@ export async function setItem(key: string, value: any): Promise<void> {
     const superseded = await enqueue(key, { op: "set", bytes, hash }, false);
     if (superseded) return; // a newer write already owns cache/index
     unparseable.delete(key);
+    negativeCache.delete(key);
     index.set(key, bytes.length);
     tombstones.delete(key);
     cacheSet(key, value, bytes.length, hash);
@@ -455,12 +478,14 @@ export async function setItem(key: string, value: any): Promise<void> {
 
 export async function removeItem(key: string): Promise<void> {
     await init();
-    if (index.has(key) || !tombstones.has(key)) {
+    const knownAbsent = !index.has(key) && !pendingOp(key) && (tombstones.has(key) || isNegativeCached(key));
+    if (!knownAbsent) {
         const superseded = await enqueue(key, { op: "remove" }, false);
         if (superseded) return;
     }
     index.delete(key);
     tombstones.add(key);
+    negativeCache.set(key, Date.now());
     cacheDelete(key);
     knownHashes.delete(key);
 }
@@ -629,6 +654,7 @@ export function setItemSync(key: string, value: any): void {
         return;
     }
     unparseable.delete(key);
+    negativeCache.delete(key);
     index.set(key, bytes.length);
     tombstones.delete(key);
     cacheSet(key, value, bytes.length, hash);
@@ -640,6 +666,7 @@ export function removeItemSync(key: string): void {
     cacheDelete(key);
     knownHashes.delete(key);
     tombstones.add(key);
+    negativeCache.set(key, Date.now());
     if (existed || pendingOp(key)) {
         enqueueSync(key, { op: "remove" });
     }
@@ -661,6 +688,7 @@ export function _resetForTests() {
     preloadPromise = null;
     tombstones = new Set();
     unparseable = new Set();
+    negativeCache = new Map();
     warmPromise = null;
     warmKeysInFlight = new Set();
     inflightReads = new Map();

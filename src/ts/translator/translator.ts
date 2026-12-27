@@ -40,10 +40,20 @@ function isUsableTranslation(value: string | null | undefined): value is string 
     return typeof value === 'string' && value.trim() !== ''
 }
 
+const llmTranslateMissCache = new Set<string>()
+const LLM_TRANSLATE_MISS_CAP = 4096
+
 async function getPersistentLLMCache(text: string): Promise<string | null> {
+    if (llmTranslateMissCache.has(text)) {
+        return null
+    }
     const storageKey = await makeHashedStorageKey(llmTranslateCachePrefix, text)
     const payload = await readPersistentJson<{ key: string, value: string }>(storageKey)
     if (!payload || payload.key !== text) {
+        if (llmTranslateMissCache.size >= LLM_TRANSLATE_MISS_CAP) {
+            llmTranslateMissCache.clear()
+        }
+        llmTranslateMissCache.add(text)
         return null
     }
     llmTranslateCache.set(text, payload.value)
@@ -51,6 +61,7 @@ async function getPersistentLLMCache(text: string): Promise<string | null> {
 }
 
 async function setPersistentLLMCache(text: string, value: string) {
+    llmTranslateMissCache.delete(text)
     const storageKey = await makeHashedStorageKey(llmTranslateCachePrefix, text)
     await writePersistentJson(storageKey, {
         key: text,
@@ -639,6 +650,7 @@ async function translateLLM(text:string, arg:{to:string, from:string, regenerate
 
 export async function clearLLMCache(): Promise<void> {
     llmTranslateCache.clear()
+    llmTranslateMissCache.clear()
     llmEmptyReplies.clear()
     await clearPersistentPrefix(llmTranslateCachePrefix)
 }

@@ -1,4 +1,4 @@
-import { toGetter } from "../globalApi.svelte";
+import { forageStorage, toGetter } from "../globalApi.svelte";
 import { clearPersistentPrefix, decodeStorageKeyComponent, listPersistentKeys, makeEncodedStorageKey, readPersistentBytes, removePersistentKey, writePersistentBytes } from "../storage/persistentKv";
 import { recordOwner, removeOwner, clearOwners } from "./pluginStorageMeta";
 import { decodeLocalPluginStorageValue, encodeLocalPluginStorageValue } from "./localPluginStorageValue";
@@ -6,12 +6,74 @@ import { decodeLocalPluginStorageValue, encodeLocalPluginStorageValue } from "./
 type StorageCacheEntry = { value: unknown; cloneOnRead: boolean };
 const pluginStorage = new Map<string, StorageCacheEntry>();
 const pluginStoragePrefix = 'cache/plugin-storage/';
+const LOCAL_WARM_MAX_KEYS = 500;
+const LOCAL_WARM_MAX_ITEM_BYTES = 256 * 1024;
 // Reads may populate the cache only if no mutation was submitted meanwhile.
 const latestWrite = new Map<string, number>();
 let writeSeq = 0;
 const pendingStorageOperations = new Map<string, Promise<unknown>>();
 let storageClear = Promise.resolve();
 let storageEnumeration = Promise.resolve();
+let warmPromise: Promise<void> | null = null;
+let warmCompleted = false;
+let warmKnownKeys: Set<string> | null = null;
+let warmClearToken: Promise<void> | null = null;
+
+/**
+ * Non-blocking one-shot boot warm-up for `cache/plugin-storage/*`.
+ * Lists existing keys and fetches small entries (<= 256 KiB) in a single batch
+ * request so V3 plugins polling on room switches hit memory (including negative
+ * misses for absent rooms) instead of firing sequential /api/read & /api/remove storms.
+ */
+export function warmLocalPluginStorage(): Promise<void> {
+    if (warmCompleted) return Promise.resolve();
+    if (warmPromise) return warmPromise;
+    if (typeof (forageStorage as any)?.getItemsBatch !== 'function') {
+        return Promise.resolve();
+    }
+    const clearAtStart = storageClear;
+    warmPromise = (async () => {
+        const storageKeys = await listPersistentKeys(pluginStoragePrefix);
+        if (storageClear !== clearAtStart) return;
+        const known = new Set(storageKeys);
+        const batchTargets = storageKeys.slice(0, LOCAL_WARM_MAX_KEYS);
+        if (batchTargets.length > 0) {
+            const batchMap: Map<string, Buffer | null> = await (forageStorage as any).getItemsBatch(
+                batchTargets,
+                { maxItemBytes: LOCAL_WARM_MAX_ITEM_BYTES, fetchOmitted: false }
+            );
+            if (storageClear !== clearAtStart) return;
+            if (batchMap) {
+                for (const fullKey of batchTargets) {
+                    if (!fullKey.startsWith(pluginStoragePrefix) || !fullKey.endsWith('.json')) continue;
+                    const rawKey = decodeStorageKeyComponent(
+                        fullKey.slice(pluginStoragePrefix.length, -'.json'.length)
+                    );
+                    const cacheKey = `safe_plugin_${rawKey}`;
+                    if (latestWrite.has(cacheKey) || pluginStorage.has(cacheKey)) continue;
+                    const data = batchMap.get(fullKey);
+                    if (!data || data.length === 0) continue;
+                    try {
+                        const payload = decodeLocalPluginStorageValue(data);
+                        pluginStorage.set(cacheKey, storageCacheEntry(payload));
+                    } catch {
+                        // Leave corrupt entries to normal getItem error handling
+                    }
+                }
+            }
+        }
+        if (storageClear === clearAtStart) {
+            warmKnownKeys = known;
+            warmClearToken = clearAtStart;
+            warmCompleted = true;
+        }
+    })()
+        .catch(() => {})
+        .finally(() => {
+            warmPromise = null;
+        });
+    return warmPromise;
+}
 
 function containsStorageBuffer(value: unknown, seen = new WeakSet<object>()): boolean {
     if (!value || typeof value !== 'object') return false;
@@ -110,18 +172,35 @@ export class SafeLocalPluginStorage {
     }
     async getItem<T>(key: string): Promise<T | null> {
         const cacheKey = `safe_plugin_${key}`;
+        const storageKey = makeEncodedStorageKey(pluginStoragePrefix, key);
         const token = latestWrite.get(cacheKey);
         const clear = storageClear;
         return queueStorageOperation(cacheKey, async () => {
+            if (warmPromise && !pluginStorage.has(cacheKey)) {
+                await warmPromise;
+            }
             if (pluginStorage.has(cacheKey)) {
                 return readStorageCacheEntry<T>(pluginStorage.get(cacheKey));
             }
-            const data = await readPersistentBytes(makeEncodedStorageKey(pluginStoragePrefix, key));
+            if (
+                warmCompleted
+                && warmKnownKeys !== null
+                && warmClearToken === clear
+                && latestWrite.get(cacheKey) === token
+                && !warmKnownKeys.has(storageKey)
+            ) {
+                const absent = storageCacheEntry(null);
+                pluginStorage.set(cacheKey, absent);
+                return null;
+            }
+            const data = await readPersistentBytes(storageKey);
             const payload = data ? decodeLocalPluginStorageValue<T>(data) : null;
             const entry = storageCacheEntry(payload);
             // Return this read's result, but never refill a cache invalidated
             // by a later mutation. FIFO matches IndexedDB read-before-write.
-            if (payload !== null && latestWrite.get(cacheKey) === token && storageClear === clear) {
+            // Cache null misses too so polling/room-switching plugins don't
+            // re-fetch absent keys on every tick.
+            if (latestWrite.get(cacheKey) === token && storageClear === clear) {
                 pluginStorage.set(cacheKey, entry);
             }
             return readStorageCacheEntry<T>(entry);
@@ -131,6 +210,7 @@ export class SafeLocalPluginStorage {
     // Cache only the persisted representation, never the caller's mutable value.
     async setItem<T>(key: string, value: T): Promise<void> {
         const cacheKey = `safe_plugin_${key}`;
+        const storageKey = makeEncodedStorageKey(pluginStoragePrefix, key);
         const token = ++writeSeq;
         latestWrite.set(cacheKey, token);
         pluginStorage.delete(cacheKey);
@@ -143,7 +223,8 @@ export class SafeLocalPluginStorage {
                 const result = await encoded;
                 if ('error' in result) throw result.error;
                 const data = result.data;
-                await writePersistentBytes(makeEncodedStorageKey(pluginStoragePrefix, key), data);
+                await writePersistentBytes(storageKey, data);
+                warmKnownKeys?.add(storageKey);
                 if (latestWrite.get(cacheKey) === token) {
                     pluginStorage.set(cacheKey, storageCacheEntry(decodeLocalPluginStorageValue(data)));
                 }
@@ -162,17 +243,41 @@ export class SafeLocalPluginStorage {
     }
     async removeItem(key: string): Promise<void> {
         const cacheKey = `safe_plugin_${key}`;
+        const storageKey = makeEncodedStorageKey(pluginStoragePrefix, key);
         const token = ++writeSeq;
         latestWrite.set(cacheKey, token);
-        pluginStorage.delete(cacheKey);
-        await queueStorageOperation(cacheKey, async () => {
-            try { await removePersistentKey(makeEncodedStorageKey(pluginStoragePrefix, key)); }
-            catch (e) {
+        const clear = storageClear;
+        const skipped = await queueStorageOperation(cacheKey, async () => {
+            if (warmPromise && !pluginStorage.has(cacheKey)) {
+                await warmPromise;
+            }
+            const existing = pluginStorage.get(cacheKey);
+            const knownAbsentByCache = existing !== undefined && existing.value === null;
+            const knownAbsentByWarm = existing === undefined
+                && warmCompleted
+                && warmKnownKeys !== null
+                && warmClearToken === clear
+                && !warmKnownKeys.has(storageKey);
+            if (knownAbsentByCache || knownAbsentByWarm) {
+                if (latestWrite.get(cacheKey) === token) {
+                    pluginStorage.set(cacheKey, storageCacheEntry(null));
+                }
+                return true;
+            }
+            pluginStorage.delete(cacheKey);
+            try {
+                await removePersistentKey(storageKey);
+                warmKnownKeys?.delete(storageKey);
+                if (latestWrite.get(cacheKey) === token) {
+                    pluginStorage.set(cacheKey, storageCacheEntry(null));
+                }
+                return false;
+            } catch (e) {
                 if (latestWrite.get(cacheKey) === token) pluginStorage.delete(cacheKey);
                 throw e;
             }
         });
-        if (this.owner) {
+        if (this.owner && !skipped) {
             try { await removeOwner('idb', key); }
             catch (e) { console.warn(`[plugin storage] owner record removal for "${key}" failed`, e); }
         }
@@ -191,6 +296,9 @@ export class SafeLocalPluginStorage {
     async clear(): Promise<void> {
         // A write still in flight must not restore anything into the cleared cache.
         latestWrite.clear();
+        warmCompleted = false;
+        warmKnownKeys = null;
+        warmClearToken = null;
         for (const key of [...pluginStorage.keys()]) {
             if (key.startsWith('safe_plugin_')) {
                 pluginStorage.delete(key);

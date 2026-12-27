@@ -862,11 +862,15 @@ export class NodeStorage{
         )
     }
 
-    /** Batch-read plugin-storage/ and cache/ keys in one round-trip, with automatic 404/405 fallback. */
-    async getItemsBatch(keys: string[]): Promise<Map<string, Buffer | null>> {
+    /** Batch-read plugin-storage/ and cache/ keys in parallel chunks, with automatic 404/405 fallback. */
+    async getItemsBatch(
+        keys: string[],
+        options?: { maxItemBytes?: number; fetchOmitted?: boolean }
+    ): Promise<Map<string, Buffer | null>> {
         const result = new Map<string, Buffer | null>()
         const uniqueKeys = [...new Set(keys.filter((k) => typeof k === 'string' && this.isBatchableKey(k)))]
         if (uniqueKeys.length === 0) return result
+        const fetchOmitted = options?.fetchOmitted !== false
 
         const readIndividually = async (targetKeys: string[]) => {
             const CONCURRENCY = 6
@@ -878,47 +882,78 @@ export class NodeStorage{
         }
 
         if (!this.batchReadSupported) {
-            await readIndividually(uniqueKeys)
+            if (fetchOmitted) await readIndividually(uniqueKeys)
             return result
         }
 
         const CHUNK_SIZE = 200
+        const chunks: string[][] = []
         for (let i = 0; i < uniqueKeys.length; i += CHUNK_SIZE) {
-            const chunk = uniqueKeys.slice(i, i + CHUNK_SIZE)
-            const keyToHex = new Map<string, string>()
-            const paths: string[] = []
-            for (const k of chunk) {
-                const hex = Buffer.from(k, 'utf-8').toString('hex')
-                keyToHex.set(k, hex)
-                paths.push(hex)
-            }
-            const da = await this.authFetch('/api/read/batch', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ paths }),
-            })
-            if (da.status === 404 || da.status === 405) {
-                this.batchReadSupported = false
-                await readIndividually(uniqueKeys.slice(i))
-                return result
-            }
-            if (da.status < 200 || da.status >= 300) {
-                throw await this.storageRequestError('getItemsBatch', da)
-            }
-            const payload = await da.json()
-            const items = payload?.items && typeof payload.items === 'object' ? payload.items : {}
-            const omitted: string[] = []
-            for (const k of chunk) {
-                const hex = keyToHex.get(k)!
-                if (!Object.prototype.hasOwnProperty.call(items, hex)) {
-                    omitted.push(k)
-                    continue
+            chunks.push(uniqueKeys.slice(i, i + CHUNK_SIZE))
+        }
+
+        const CHUNK_CONCURRENCY = 3
+        for (let c = 0; c < chunks.length; c += CHUNK_CONCURRENCY) {
+            const wave = chunks.slice(c, c + CHUNK_CONCURRENCY)
+            const waveOutcomes = await Promise.all(wave.map(async (chunk) => {
+                if (!this.batchReadSupported) {
+                    return { unsupported: true as const, chunk, omitted: [] as string[] }
                 }
-                const encoded = items[hex]
-                result.set(k, typeof encoded === 'string' && encoded.length > 0 ? Buffer.from(encoded, 'base64') : null)
+                const keyToHex = new Map<string, string>()
+                const paths: string[] = []
+                for (const k of chunk) {
+                    const hex = Buffer.from(k, 'utf-8').toString('hex')
+                    keyToHex.set(k, hex)
+                    paths.push(hex)
+                }
+                const reqBody: { paths: string[]; maxItemBytes?: number } = { paths }
+                if (typeof options?.maxItemBytes === 'number' && options.maxItemBytes > 0) {
+                    reqBody.maxItemBytes = options.maxItemBytes
+                }
+                const da = await this.authFetch('/api/read/batch', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify(reqBody),
+                })
+                if (da.status === 404 || da.status === 405) {
+                    this.batchReadSupported = false
+                    return { unsupported: true as const, chunk, omitted: [] as string[] }
+                }
+                if (da.status < 200 || da.status >= 300) {
+                    throw await this.storageRequestError('getItemsBatch', da)
+                }
+                const payload = await da.json()
+                const items = payload?.items && typeof payload.items === 'object' ? payload.items : {}
+                const omitted: string[] = []
+                for (const k of chunk) {
+                    const hex = keyToHex.get(k)!
+                    if (!Object.prototype.hasOwnProperty.call(items, hex)) {
+                        omitted.push(k)
+                        continue
+                    }
+                    const encoded = items[hex]
+                    result.set(k, typeof encoded === 'string' && encoded.length > 0 ? Buffer.from(encoded, 'base64') : null)
+                }
+                return { unsupported: false as const, chunk, omitted }
+            }))
+
+            const fallbackKeys: string[] = []
+            for (const outcome of waveOutcomes) {
+                if (outcome.unsupported) {
+                    if (fetchOmitted) fallbackKeys.push(...outcome.chunk)
+                } else if (fetchOmitted && outcome.omitted.length > 0) {
+                    fallbackKeys.push(...outcome.omitted)
+                }
             }
-            if (omitted.length > 0) {
-                await readIndividually(omitted)
+            if (fallbackKeys.length > 0) {
+                await readIndividually(fallbackKeys)
+            }
+            if (!this.batchReadSupported) {
+                if (fetchOmitted) {
+                    const rest = chunks.slice(c + CHUNK_CONCURRENCY).flat()
+                    if (rest.length > 0) await readIndividually(rest)
+                }
+                return result
             }
         }
         return result

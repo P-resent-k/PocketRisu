@@ -104,7 +104,10 @@ export class AutoStorage{
     // ── Plugin storage (server kv, per key) ───────────────────────────────────
     async getPluginStorageIndex() { await this.Init(); return this.realStorage.getPluginStorageIndex() }
     async getPluginStorageAll(onEntry: (key: string, text: string) => void) { await this.Init(); return this.realStorage.getPluginStorageAll(onEntry) }
-    async getItemsBatch(keys: string[]) { await this.Init(); return this.realStorage.getItemsBatch(keys) }
+    async getItemsBatch(keys: string[], options?: { maxItemBytes?: number; fetchOmitted?: boolean }) {
+        await this.Init()
+        return this.realStorage.getItemsBatch(keys, options)
+    }
 
     // ── Lazy asset-reference manifests ────────────────────────────────────────
     async getAssetManifestPage(manifest: string | AssetManifestDescriptor, options?: { offset?: number; limit?: number; search?: string }) {

@@ -214,5 +214,24 @@ describe('Phase 1 server read cache and batch read', () => {
         expect(Buffer.from(payload.items[hex(k1)]!, 'base64').toString('utf-8')).toBe('{"v":1}')
         expect(Buffer.from(payload.items[hex(k2)]!, 'base64').toString('utf-8')).toBe('hello-cache')
         expect(payload.items[hex(kMissing)]).toBeNull()
+
+        // maxItemBytes omits oversized blobs cleanly while returning small items.
+        const kBig = 'cache/big-blob'
+        const wBig = await client.fetch('/api/write', {
+            method: 'POST',
+            headers: { 'file-path': hex(kBig), 'content-type': 'application/octet-stream' },
+            body: Buffer.alloc(4096, 65),
+        })
+        expect(wBig.status).toBe(200)
+        const cappedRes = await client.fetch('/api/read/batch', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ paths: [hex(k1), hex(kBig)], maxItemBytes: 1024 }),
+        })
+        expect(cappedRes.status).toBe(200)
+        const capped = await cappedRes.json() as { items: Record<string, string | null>; truncated: boolean }
+        expect(capped.truncated).toBe(true)
+        expect(Buffer.from(capped.items[hex(k1)]!, 'base64').toString('utf-8')).toBe('{"v":1}')
+        expect(Object.prototype.hasOwnProperty.call(capped.items, hex(kBig))).toBe(false)
     })
 })

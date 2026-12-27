@@ -126,4 +126,23 @@ describe('pluginStorageStore small-key warm-up', () => {
         expect(await store.getItem('k1')).toBe('new-1')
         expect(await store.getItem('k2')).toBeNull()
     })
+
+    test('negative-caches server misses and skips redundant removeItem on absent keys', async () => {
+        await store.init()
+        calls.length = 0
+
+        // First probe hits server (preserving C4 cross-device semantics), repeats hit negative cache.
+        expect(await store.getItem('absent-room')).toBeNull()
+        expect(await store.getItem('absent-room')).toBeNull()
+        expect(await store.getItem('absent-room')).toBeNull()
+        expect(calls.filter((c) => c.startsWith('get:'))).toHaveLength(1)
+
+        // Removing an already-confirmed-absent key skips /api/remove completely.
+        await store.removeItem('absent-room')
+        expect(calls.filter((c) => c.startsWith('remove:'))).toHaveLength(0)
+
+        // Writing the key clears negative cache; refreshIndex also clears negative cache.
+        await store.setItem('absent-room', { ok: true })
+        expect(await store.getItem('absent-room')).toEqual({ ok: true })
+    })
 })

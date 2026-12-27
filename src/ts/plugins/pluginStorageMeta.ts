@@ -35,6 +35,9 @@ export interface PluginOwnerRecord {
 
 const LOCAL_META_KEY = "risu_plugin_storage_owners";
 const IDB_META_PREFIX = "cache/plugin-storage-meta/";
+// Session cache of known idb key -> owner plugin (or null when confirmed absent)
+// so repeated writes from the same plugin or deletes of absent keys skip /api/write & /api/remove.
+const idbOwnerCache = new Map<string, string | null>();
 
 // ── local backend blob helpers ──────────────────────────────────────────────
 function readLocalMeta(): Record<string, PluginOwnerRecord> {
@@ -72,7 +75,10 @@ export function recordOwner(backend: PluginStorageBackend, key: string, plugin: 
         writeLocalMeta(map);
         return;
     }
-    return writePersistentJson(makeEncodedStorageKey(IDB_META_PREFIX, key), record);
+    if (idbOwnerCache.get(key) === plugin) return;
+    return writePersistentJson(makeEncodedStorageKey(IDB_META_PREFIX, key), record).then(() => {
+        idbOwnerCache.set(key, plugin);
+    });
 }
 
 export function removeOwner(backend: PluginStorageBackend, key: string): void | Promise<void> {
@@ -87,7 +93,10 @@ export function removeOwner(backend: PluginStorageBackend, key: string): void | 
         writeLocalMeta(map);
         return;
     }
-    return removePersistentKey(makeEncodedStorageKey(IDB_META_PREFIX, key));
+    if (idbOwnerCache.get(key) === null) return;
+    return removePersistentKey(makeEncodedStorageKey(IDB_META_PREFIX, key)).then(() => {
+        idbOwnerCache.set(key, null);
+    });
 }
 
 export function clearOwners(backend: PluginStorageBackend): void | Promise<void> {
@@ -100,6 +109,7 @@ export function clearOwners(backend: PluginStorageBackend): void | Promise<void>
         writeLocalMeta({});
         return;
     }
+    idbOwnerCache.clear();
     return clearPersistentPrefix(IDB_META_PREFIX);
 }
 
@@ -126,7 +136,10 @@ export async function getOwners(backend: PluginStorageBackend): Promise<Record<s
         const encoded = fullKey.slice(IDB_META_PREFIX.length, -".json".length);
         const rawKey = decodeStorageKeyComponent(encoded);
         const record = await readPersistentJson<PluginOwnerRecord>(fullKey);
-        if (record?.plugin) out[rawKey] = record.plugin;
+        if (record?.plugin) {
+            out[rawKey] = record.plugin;
+            idbOwnerCache.set(rawKey, record.plugin);
+        }
     }
     return out;
 }
