@@ -40,6 +40,11 @@ interface RisuBridgeCallbacks {
     fun onCharacterAvatar(characterName: String, jpegBytes: ByteArray)
     fun onBlobDownload(dataUrl: String, mimeType: String, fileName: String)
     fun onDownloadStatusMessage(message: String)
+    fun onRequestAppState()
+    fun onSetAppPreference(key: String, boolValue: Boolean?, intValue: Int?)
+    fun onOpenNativeSettings()
+    fun onTriggerNowBarTest()
+    fun onReloadRequested()
 }
 
 /**
@@ -156,6 +161,19 @@ class RisuMessageDispatcher(
                     )
                 }
             }
+            "app-request-state" -> callbacks.onRequestAppState()
+            "app-set-pref" -> {
+                val key = json.optString("key").trim()
+                if (key.isNotEmpty() && json.has("value")) {
+                    val raw = json.opt("value")
+                    val boolVal = raw as? Boolean
+                    val intVal = (raw as? Number)?.toInt()
+                    callbacks.onSetAppPreference(key, boolVal, intVal)
+                }
+            }
+            "app-open-settings" -> callbacks.onOpenNativeSettings()
+            "app-test-nowbar" -> callbacks.onTriggerNowBarTest()
+            "app-reload" -> callbacks.onReloadRequested()
         }
     }
 

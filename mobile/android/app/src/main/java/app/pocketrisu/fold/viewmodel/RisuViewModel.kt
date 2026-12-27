@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -150,6 +151,16 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
         viewModelScope.launch {
             delay(1800L)
             _uiState.update { it.copy(isInitialSplashVisible = false) }
+        }
+
+        // Keep PocketRisu's embedded RisuFold settings section in sync with live native state
+        viewModelScope.launch {
+            _uiState
+                .map { buildAppStateEnvelope(it) }
+                .distinctUntilChanged()
+                .collect { envelope ->
+                    _webController?.pushAppStateEnvelope(envelope)
+                }
         }
     }
 
@@ -341,21 +352,6 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
 
     // --- UI Controls ---
 
-    fun toggleRailExpanded() {
-        val next = !_uiState.value.isRailExpanded
-        _uiState.update { it.copy(isRailExpanded = next) }
-        viewModelScope.launch { preferencesRepository.setRailExpandedOnUnfold(next) }
-    }
-
-    fun setRailExpanded(expanded: Boolean) {
-        _uiState.update { it.copy(isRailExpanded = expanded) }
-        viewModelScope.launch { preferencesRepository.setRailExpandedOnUnfold(expanded) }
-    }
-
-    fun setCoverSheetOpen(open: Boolean) {
-        _uiState.update { it.copy(isCoverSheetOpen = open) }
-    }
-
     fun setSettingsSheetOpen(open: Boolean) {
         _uiState.update { it.copy(isSettingsSheetOpen = open) }
         if (open) refreshPermissionStates()
@@ -390,22 +386,6 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
             preferencesRepository.setLiveTemplate(template)
             refreshDiagnosticsDelayed()
         }
-    }
-
-    fun setHandleOnRightEdge(onRight: Boolean) {
-        viewModelScope.launch { preferencesRepository.setHandleOnRightEdge(onRight) }
-    }
-
-    fun setHandleVerticalFraction(fraction: Float) {
-        val clamped = fraction.coerceIn(0.14f, 0.88f)
-        _uiState.update {
-            it.copy(preferences = it.preferences.copy(handleVerticalFraction = clamped))
-        }
-        viewModelScope.launch { preferencesRepository.setHandleVerticalFraction(clamped) }
-    }
-
-    fun clearRecentAlerts() {
-        _uiState.update { it.copy(recentAlerts = emptyList(), unreadReplyCount = 0) }
     }
 
     fun resetNativePreferencesAndNotify() {
@@ -466,6 +446,7 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
                     it.copy(liveStatus = if (keepAlive) SessionLiveStatus.CONNECTED else SessionLiveStatus.STANDBY)
                 }
             }
+            _webController?.pushAppStateEnvelope(buildAppStateEnvelope(_uiState.value))
         }
     }
 
@@ -601,6 +582,59 @@ class RisuViewModel(application: Application) : AndroidViewModel(application), R
 
     override fun onDownloadStatusMessage(message: String) {
         _toastEvents.tryEmit(message)
+    }
+
+    override fun onRequestAppState() {
+        viewModelScope.launch {
+            refreshPermissionStates()
+            _webController?.pushAppStateEnvelope(buildAppStateEnvelope(_uiState.value))
+        }
+    }
+
+    override fun onSetAppPreference(key: String, boolValue: Boolean?, intValue: Int?) {
+        when (key) {
+            "keepAliveEnabled" -> if (boolValue != null) setKeepAliveEnabled(boolValue)
+            "nowBarLiveEnabled" -> if (boolValue != null) setNowBarLiveEnabled(boolValue)
+            "nowBarAvatarEnabled" -> if (boolValue != null) setNowBarAvatarEnabled(boolValue)
+            "replyAlertsEnabled" -> if (boolValue != null) setReplyAlertsEnabled(boolValue)
+            "desktopModeEnabled" -> if (boolValue != null) setDesktopModeEnabled(boolValue)
+            "textZoomPercent" -> if (intValue != null) setTextZoomPercent(intValue)
+        }
+    }
+
+    override fun onOpenNativeSettings() {
+        setSettingsSheetOpen(true)
+    }
+
+    override fun onTriggerNowBarTest() {
+        triggerNowBarTestSimulation()
+    }
+
+    override fun onReloadRequested() {
+        viewModelScope.launch(Dispatchers.Main.immediate) {
+            _webController?.reload()
+        }
+    }
+
+    private fun buildAppStateEnvelope(state: RisuUiState): String {
+        val prefs = state.preferences
+        val payload = JSONObject()
+            .put("versionName", BuildConfig.VERSION_NAME)
+            .put("activeServerUrl", prefs.activeServerUrl)
+            .put("keepAliveEnabled", prefs.keepAliveEnabled)
+            .put("nowBarLiveEnabled", prefs.nowBarLiveEnabled)
+            .put("nowBarAvatarEnabled", prefs.nowBarAvatarEnabled)
+            .put("replyAlertsEnabled", prefs.replyAlertsEnabled)
+            .put("desktopModeEnabled", prefs.desktopModeEnabled)
+            .put("textZoomPercent", prefs.textZoomPercent)
+            .put("hasNotificationPermission", state.hasNotificationPermission)
+            .put("canPostPromotedNowBar", state.canPostPromotedNowBar)
+            .put("isBatteryOptimizationIgnored", state.isBatteryOptimizationIgnored)
+            .put("isKeepAliveServiceRunning", state.isKeepAliveServiceRunning)
+        return JSONObject()
+            .put("type", "app-state")
+            .put("state", payload)
+            .toString()
     }
 
     // --- Internals ---

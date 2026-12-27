@@ -87,6 +87,8 @@ class RisuWebViewController(
     private var registeredOrigin: String? = null
     private var mainScriptHandler: ScriptHandler? = null
     private var subframeScriptHandler: ScriptHandler? = null
+    @Volatile
+    private var mainReplyProxy: JavaScriptReplyProxy? = null
 
     private var rendererDead: Boolean = false
     private val crashTimestampsMs = ArrayDeque<Long>()
@@ -397,6 +399,7 @@ class RisuWebViewController(
                 setOf(origin)
             ) { _, message, sourceOrigin, isMainFrame, replyProxy ->
                 if (isMainFrame && sourceOrigin.toString().equals(origin, ignoreCase = true)) {
+                    mainReplyProxy = replyProxy
                     dispatcher.dispatchMainMessage(message.data, replyOnMain(replyProxy))
                 }
             }
@@ -416,6 +419,13 @@ class RisuWebViewController(
     @SuppressLint("RequiresFeature")
     private fun replyOnMain(proxy: JavaScriptReplyProxy): (String) -> Unit = { reply ->
         mainHandler.post { runCatching { proxy.postMessage(reply) } }
+    }
+
+    /** Pushes the current native app settings/status envelope to the active top-level page. */
+    @SuppressLint("RequiresFeature")
+    fun pushAppStateEnvelope(envelopeJson: String) {
+        val proxy = mainReplyProxy ?: return
+        mainHandler.post { runCatching { proxy.postMessage(envelopeJson) } }
     }
 
     private fun isActiveOrigin(url: String?): Boolean {
@@ -461,6 +471,7 @@ class RisuWebViewController(
         historyClearPending = false
         mainScriptHandler = null
         subframeScriptHandler = null
+        mainReplyProxy = null
         keepAliveWebView = createAndConfigureWebView()
         _webViewGeneration.value = _webViewGeneration.value + 1
         hasLoadedInitialUrl = true
@@ -536,6 +547,7 @@ class RisuWebViewController(
         }
 
         if (serverChanged) {
+            mainReplyProxy = null
             onDocumentLost()
             appliedDesktopMode = desktopModeEnabled
             keepAliveWebView.settings.userAgentString =
@@ -679,6 +691,7 @@ class RisuWebViewController(
     }
 
     fun destroy() {
+        mainReplyProxy = null
         detachHost()
         dispatcher.cleanup()
         CookieManager.getInstance().flush()

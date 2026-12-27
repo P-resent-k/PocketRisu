@@ -2367,15 +2367,64 @@
         return Date.now().toString(36) + Math.random().toString(36).slice(2);
     }
 
+    var currentAppState = null;
+    var appStateListeners = [];
+    function notifyAppStateListeners(nextState) {
+        currentAppState = nextState;
+        for (var i = 0; i < appStateListeners.length; i++) {
+            try { appStateListeners[i](currentAppState); } catch (e) {}
+        }
+    }
+
     if (channel && typeof channel.addEventListener === 'function') {
         channel.addEventListener('message', function(event) {
             try {
-                var ack = JSON.parse(event.data);
-                if (!ack || ack.type !== 'download-ack') return;
-                var settle = downloadWaiters[ack.id + '|' + ack.step + '|' + ack.seq];
-                if (settle) settle(ack.ok === true);
+                var msg = JSON.parse(event.data);
+                if (!msg) return;
+                if (msg.type === 'download-ack') {
+                    var settle = downloadWaiters[msg.id + '|' + msg.step + '|' + msg.seq];
+                    if (settle) settle(msg.ok === true);
+                    return;
+                }
+                if (msg.type === 'app-state' && msg.state && typeof msg.state === 'object') {
+                    notifyAppStateListeners(msg.state);
+                }
             } catch (e) {}
         });
+    }
+
+    // Origin-scoped native app settings bridge consumed by PocketRisu's Notification & Sound tab.
+    if (channel && typeof channel.postMessage === 'function') {
+        window.__risuFoldApp = {
+            getState: function() { return currentAppState; },
+            subscribe: function(listener) {
+                if (typeof listener !== 'function') return function() {};
+                appStateListeners.push(listener);
+                if (currentAppState) {
+                    try { listener(currentAppState); } catch (e) {}
+                }
+                return function() {
+                    var idx = appStateListeners.indexOf(listener);
+                    if (idx !== -1) appStateListeners.splice(idx, 1);
+                };
+            },
+            requestState: function() {
+                postChannel({ type: 'app-request-state' });
+            },
+            setPref: function(key, value) {
+                if (typeof key !== 'string' || !key) return;
+                postChannel({ type: 'app-set-pref', key: key, value: value });
+            },
+            openNativeSettings: function() {
+                postChannel({ type: 'app-open-settings' });
+            },
+            testNowBar: function() {
+                postChannel({ type: 'app-test-nowbar' });
+            },
+            reloadPage: function() {
+                postChannel({ type: 'app-reload' });
+            }
+        };
     }
 
     function sendDownloadStep(payload, timeoutMs) {

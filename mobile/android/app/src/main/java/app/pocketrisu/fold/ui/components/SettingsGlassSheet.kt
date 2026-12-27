@@ -95,7 +95,6 @@ fun SettingsGlassSheet(
     onToggleDesktopMode: (Boolean) -> Unit,
     onChangeTextZoom: (Int) -> Unit,
     onSelectLiveTemplate: (LiveNotificationTemplate) -> Unit,
-    onSelectHandleRightEdge: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenNowBarSettings: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
@@ -624,36 +623,6 @@ fun SettingsGlassSheet(
                     testTag = "setting_desktop_ua_switch",
                     onCheckedChange = onToggleDesktopMode
                 )
-                HorizontalDivider(color = GlassBorder.copy(alpha = 0.6f))
-                Column(
-                    modifier = Modifier.padding(vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.setting_handle_side_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = OnObsidianPrimary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TemplateChoiceChip(
-                            label = stringResource(R.string.setting_handle_left),
-                            selected = !prefs.handleOnRightEdge,
-                            testTag = "handle_left_chip",
-                            onClick = { onSelectHandleRightEdge(false) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        TemplateChoiceChip(
-                            label = stringResource(R.string.setting_handle_right),
-                            selected = prefs.handleOnRightEdge,
-                            testTag = "handle_right_chip",
-                            onClick = { onSelectHandleRightEdge(true) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
                 HorizontalDivider(color = GlassBorder.copy(alpha = 0.6f))
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     Row(

@@ -249,6 +249,43 @@ test('back: Escape counts as handled only if the overlay really closed', () => {
   assert.equal(window.__risuFoldConfirmOverlayClosed(2), true);
 });
 
+test('bridge: exposes __risuFoldApp in top frame, syncs app-state, and relays settings commands', () => {
+  const subframe = loadPage(BRIDGE, { top: false });
+  assert.equal(subframe.window.__risuFoldApp, undefined);
+
+  const page = loadPage(BRIDGE, { top: true });
+  const app = page.window.__risuFoldApp;
+  assert.ok(app && typeof app.setPref === 'function');
+
+  const seen = [];
+  const unsub = app.subscribe((state) => seen.push(state));
+  app.requestState();
+  app.setPref('keepAliveEnabled', false);
+  app.setPref('textZoomPercent', 115);
+  app.openNativeSettings();
+  app.testNowBar();
+  app.reloadPage();
+
+  const types = page.native.messages.map((m) => m.type);
+  assert.ok(types.includes('app-request-state'));
+  assert.ok(types.includes('app-set-pref'));
+  assert.ok(types.includes('app-open-settings'));
+  assert.ok(types.includes('app-test-nowbar'));
+  assert.ok(types.includes('app-reload'));
+
+  const prefMsgs = page.native.messages.filter((m) => m.type === 'app-set-pref');
+  assert.deepEqual(prefMsgs, [
+    { type: 'app-set-pref', key: 'keepAliveEnabled', value: false },
+    { type: 'app-set-pref', key: 'textZoomPercent', value: 115 },
+  ]);
+
+  // Native pushes app-state back through RisuFoldChannel reply listener
+  for (const fn of page.window.RisuFoldChannel._listeners || []) {
+    fn({ data: JSON.stringify({ type: 'app-state', state: { keepAliveEnabled: false, textZoomPercent: 115 } }) });
+  }
+  unsub();
+});
+
 test('back: does nothing after the native deadline or without an overlay', () => {
   let clicks = 0;
   const dialog = overlay({ closeButton: { click: () => { clicks += 1; } } });
