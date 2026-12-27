@@ -299,17 +299,22 @@
 .nu-root .nu-chat-host div.fixed.top-4.right-4.z-50 { position: absolute; top: var(--nu-s-3); right: var(--nu-s-4); }
 /* Hide Classic SideBarArrow inside NewUI since navigation lives in the top bar. */
 .nu-root .nu-chat-host > .isolate > button.absolute.top-3.left-0 { display: none; }
-/* Restyle Classic composer frame externally while keeping plugin DOM hooks intact. */
+/* Restyle Classic composer frame externally while keeping plugin DOM hooks intact.
+   Concentric corner geometry: outer radius = inner radius (8px) + uniform padding (5px) + border (1px) = 14px. */
 .nu-root .nu-chat-host .plugin-compat-items-stretch {
-  border-radius: var(--nu-r-lg);
+  --nu-composer-pad: 5px;
+  --nu-composer-inner-r: 8px;
+  border-radius: calc(var(--nu-composer-inner-r) + var(--nu-composer-pad) + 1px);
   border-color: var(--nu-line-strong);
   background: var(--nu-bg-2);
-  padding: var(--nu-s-1) var(--nu-s-1) var(--nu-s-1) var(--nu-s-2);
+  padding: var(--nu-composer-pad);
 }
 .nu-root .nu-chat-host .plugin-compat-items-stretch:focus-within { border-color: var(--nu-accent-text); }
 .nu-root .nu-chat-host .plugin-compat-items-stretch > button,
-.nu-root .nu-chat-host .plugin-compat-items-stretch > div[class*="w-9"] { border-radius: var(--nu-r-sm); }
-.nu-root .nu-chat-host .plugin-compat-items-stretch .button-icon-send { border-radius: var(--nu-r-sm); }
+.nu-root .nu-chat-host .plugin-compat-items-stretch > div[class*="w-9"],
+.nu-root .nu-chat-host .plugin-compat-items-stretch .button-icon-send {
+  border-radius: var(--nu-composer-inner-r);
+}
 .nu-root .nu-chat-host .plugin-compat-items-stretch textarea {
   font-size: var(--nu-text-md);
   line-height: var(--nu-lh-md);
