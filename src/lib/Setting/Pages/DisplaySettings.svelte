@@ -4,6 +4,7 @@
     import SettingTabs from "src/lib/UI/GUI/SettingTabs.svelte";
     import PresetHeader from "src/lib/UI/GUI/PresetHeader.svelte";
     import SettingRenderer from "../SettingRenderer.svelte";
+    import UiModeToggle from "src/lib/NewUI/UiModeToggle.svelte";
     import { DBState, openThemePresetList, DisplaySubmenuIndex } from "src/ts/stores.svelte";
     import {
         displayOtherHomeItems,
@@ -33,6 +34,7 @@
 />
 
 {#if $DisplaySubmenuIndex === 0}
+    <UiModeToggle />
     <SettingRenderer items={displayThemeSettingsItems} layout="row" />
 {:else if $DisplaySubmenuIndex === 1}
     <SettingRenderer items={displaySizeSettingsItems} layout="row" />

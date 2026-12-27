@@ -25,6 +25,8 @@
     import MobileHeader from './lib/Mobile/MobileHeader.svelte';
     import MobileBody from './lib/Mobile/MobileBody.svelte';
     import MobileFooter from './lib/Mobile/MobileFooter.svelte';
+    import NewApp from './lib/NewUI/NewApp.svelte';
+    import { uiMode } from './lib/NewUI/uiMode.svelte';
     import { checkCharOrder } from './ts/globalApi.svelte';
     import { ArrowUpIcon, GlobeIcon, PlusIcon } from '@lucide/svelte';
     import { hypaV3ModalOpen, hypaV3ProgressStore } from "./ts/stores.svelte";
@@ -224,6 +226,8 @@
 
             <span class="text-sm mt-2 text-textcolor2">{LoadingStatusState.text}</span>
         </div>
+    {:else if uiMode.effective === 'new'}
+        <NewApp />
     {:else if $settingsOpen && !$MobileGUI}
         <Settings />
     {:else if $MobileGUI}

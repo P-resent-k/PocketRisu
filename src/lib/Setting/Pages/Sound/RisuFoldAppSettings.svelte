@@ -20,6 +20,7 @@
     import ShSwitch from 'src/lib/UI/GUI/ShSwitch.svelte';
     import SoundGroup from './SoundGroup.svelte';
     import SoundRow from './SoundRow.svelte';
+    import { uiMode, setUiModePreference } from 'src/lib/NewUI/uiMode.svelte';
 
     interface RisuFoldAppBridge {
         getState(): RisuFoldAppState | null;
@@ -171,6 +172,16 @@
             <ShSwitch
                 checked={appState.replyAlertsEnabled}
                 onCheckedChange={(v) => togglePref('replyAlertsEnabled', v)}
+            />
+        </SoundRow>
+
+        <SoundRow
+            label="모바일·폴더블 반응형 UI"
+            description="RisuPost식 3단계 반응형 화면(홈·48px 상단바·채팅 패널)을 사용합니다. 끄면 클래식 UI로 전환됩니다."
+        >
+            <ShSwitch
+                checked={uiMode.effective === 'new'}
+                onCheckedChange={(v) => setUiModePreference(v ? 'new' : 'classic')}
             />
         </SoundRow>
 

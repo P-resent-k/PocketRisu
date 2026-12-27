@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    closeTopLayerFromShell,
+    hasOpenShellLayers,
+    parseInspectorTab,
+    startBackHandling,
+    stopBackHandling,
+    syncLayer,
+} from './nav.svelte'
+
+describe('NewUI nav layer stack & Android back integration', () => {
+    beforeEach(() => {
+        vi.useFakeTimers()
+        startBackHandling()
+    })
+
+    afterEach(() => {
+        stopBackHandling()
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+    })
+
+    it('validates inspector tab preferences with chats fallback', () => {
+        expect(parseInspectorTab(null)).toBe('chats')
+        expect(parseInspectorTab('bogus')).toBe('chats')
+        expect(parseInspectorTab('settings')).toBe('settings')
+        expect(parseInspectorTab('modules')).toBe('modules')
+        expect(parseInspectorTab('plugins')).toBe('plugins')
+    })
+
+    it('closes topmost layer on browser popstate in LIFO order', () => {
+        const closed: string[] = []
+        syncLayer('chat', true, () => closed.push('chat'))
+        syncLayer('inspector', true, () => closed.push('inspector'))
+        syncLayer('modelPopup', true, () => closed.push('modelPopup'))
+
+        expect(hasOpenShellLayers()).toBe(true)
+
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        expect(closed).toEqual(['modelPopup'])
+
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        expect(closed).toEqual(['modelPopup', 'inspector'])
+
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        expect(closed).toEqual(['modelPopup', 'inspector', 'chat'])
+        expect(hasOpenShellLayers()).toBe(false)
+    })
+
+    it('handles Android shell back press even if history.back emits no popstate', () => {
+        vi.spyOn(history, 'back').mockImplementation(() => {})
+        const closed: string[] = []
+        syncLayer('chat', true, () => closed.push('chat'))
+        syncLayer('inspector', true, () => closed.push('inspector'))
+
+        expect(closeTopLayerFromShell()).toBe(true)
+        vi.advanceTimersByTime(300)
+        expect(closed).toEqual(['inspector'])
+
+        expect(closeTopLayerFromShell()).toBe(true)
+        vi.advanceTimersByTime(300)
+        expect(closed).toEqual(['inspector', 'chat'])
+
+        // No layers left -> returns false so Android host can show exit prompt
+        expect(closeTopLayerFromShell()).toBe(false)
+    })
+
+    it('does not invoke close callback when a layer is closed programmatically', () => {
+        vi.spyOn(history, 'go').mockImplementation(() => {})
+        const closed: string[] = []
+        syncLayer('chat', true, () => closed.push('chat'))
+        syncLayer('inspector', true, () => closed.push('inspector'))
+
+        syncLayer('inspector', false, () => closed.push('inspector'))
+        expect(closed).toEqual([])
+        expect(hasOpenShellLayers()).toBe(true)
+
+        syncLayer('chat', false, () => closed.push('chat'))
+        expect(closed).toEqual([])
+        expect(hasOpenShellLayers()).toBe(false)
+    })
+})
