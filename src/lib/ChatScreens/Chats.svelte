@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { character, Message, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
-    import { mount, onDestroy, unmount, untrack } from 'svelte';
+    import { mount, onDestroy, unmount, untrack, type ComponentProps } from 'svelte';
     import Chat from './Chat.svelte';
     import { getCharImage } from 'src/ts/characters';
     import { createSimpleCharacter, DBState, selectedCharID, ReloadChatPointer } from 'src/ts/stores.svelte';
@@ -120,9 +120,13 @@
     }
 
     // Stable per-index rows avoid hashing full message strings on every update.
+    type ChatProps = ComponentProps<typeof Chat>;
     type Row = {
         element: HTMLDivElement
-        inst: ChatInstance
+        inst: ChatInstance | null
+        pendingProps: ChatProps | null
+        mountedFar: boolean
+        destroyed: boolean
         text: string
         id: string | undefined
         role: Message['role']
@@ -142,16 +146,83 @@
     const rows = new Map<number, Row>();
     let pass = 0;
     let serial = 0;
+    let componentDestroyed = false;
+    let pendingMounts: Row[] = [];
+    let mountFlushScheduled = false;
 
     const charImage = $derived(getCharImage(currentCharacter.image, 'css'));
     const userImage = $derived(getCharImage(userIcon, 'css'));
     const simpleChar = $derived(createSimpleCharacter(currentCharacter));
 
+    // Mount Chat instances from a microtask (outside Chats's $effect) so each
+    // Chat component_root starts with parent === null. Mounting synchronously
+    // inside $effect attaches Chat's ROOT_EFFECT as a child of the $effect; if
+    // a sibling $effect dirties a signal read by Chat before this $effect
+    // re-runs, Svelte's destroy_effect_children() detaches Chat's root while
+    // its CLEAN bit is still 0, permanently freezing all local $state updates
+    // (editMode, translated, partial edit) on that row.
+    const flushPendingMounts = () => {
+        mountFlushScheduled = false;
+        if (componentDestroyed) {
+            pendingMounts.length = 0;
+            return;
+        }
+        while (pendingMounts.length > 0) {
+            const batch = pendingMounts;
+            pendingMounts = [];
+            for (const row of batch) {
+                if (componentDestroyed || row.destroyed || row.inst || !row.pendingProps) continue;
+                const props = row.pendingProps;
+                row.pendingProps = null;
+                row.inst = mount(Chat, {
+                    target: row.element,
+                    props,
+                });
+                offscreenSkipper?.observe(row.element, row.mountedFar);
+            }
+        }
+    };
+
+    const scheduleMount = (row: Row) => {
+        pendingMounts.push(row);
+        if (!mountFlushScheduled) {
+            mountFlushScheduled = true;
+            queueMicrotask(flushPendingMounts);
+        }
+    };
+
     function releaseRow(row: Row) {
-        unmount(row.inst);
+        row.destroyed = true;
+        row.pendingProps = null;
+        if (row.inst) {
+            unmount(row.inst);
+            row.inst = null;
+        }
         offscreenSkipper?.unobserve(row.element);
         row.element.remove();
     }
+
+    const applyStreamingDisplay = (row: Row, state: {
+        isOptimizedStreamingMessage: boolean
+        streamingOptimizationMode: StreamingDisplayOptimizationMode
+        rawStreamingText: string
+    }) => {
+        if (row.inst) {
+            row.inst.updateStreamingDisplay?.(state);
+        } else if (row.pendingProps) {
+            row.pendingProps.isOptimizedStreamingMessage = state.isOptimizedStreamingMessage;
+            row.pendingProps.streamingOptimizationMode = state.streamingOptimizationMode;
+            row.pendingProps.rawStreamingText = state.rawStreamingText;
+        }
+    };
+
+    const applyRerollTarget = (row: Row, state: ReturnType<typeof rerollTargetState>) => {
+        if (row.inst) {
+            row.inst.updateRerollTarget?.(state);
+        } else if (row.pendingProps) {
+            Object.assign(row.pendingProps, state);
+        }
+    };
 
     const rerollTargetState = (message: Message, isRerollTarget: boolean) => isRerollTarget ? {
         rerollIcon: 'force' as const,
@@ -269,36 +340,39 @@
                 b.setAttribute('x-hashed', String(++serial));
                 b.classList.add('chat-message-container');
                 b.dataset.risuRow = String(i);
-                const inst = mount(Chat, {
-                    target: b,
-                    props: {
-                        message: text,
-                        isLastMemory: false,
-                        idx: i,
-                        totalLength: messages.length,
-                        img: message.role === 'user' ? userImage : charImage,
-                        onReroll: onReroll,
-                        unReroll: unReroll,
-                        ...rerollTargetState(message, isRerollTarget),
-                        character: simpleChar,
-                        largePortrait: messageLargePortrait,
-                        messageGenerationInfo: message.generationInfo,
-                        role: message.role,
-                        isStreaming,
-                        name: message.role === 'user' ? currentUsername : currentCharacter.name,
-                        isComment: message.isComment ?? false,
-                        disabled: message.disabled ?? false,
-                        isOptimizedStreamingMessage: activeStreamingMessage,
-                        streamingOptimizationMode: performanceMode,
-                        rawStreamingText: text,
-                    },
-                });
+                // Evaluate all reactive props synchronously inside $effect so
+                // dependency tracking is preserved before deferred mount().
+                const mountProps: ChatProps = {
+                    message: text,
+                    isLastMemory: false,
+                    idx: i,
+                    totalLength: messages.length,
+                    img: message.role === 'user' ? userImage : charImage,
+                    onReroll: onReroll,
+                    unReroll: unReroll,
+                    ...rerollTargetState(message, isRerollTarget),
+                    character: simpleChar,
+                    largePortrait: messageLargePortrait,
+                    messageGenerationInfo: message.generationInfo,
+                    role: message.role,
+                    isStreaming,
+                    name: message.role === 'user' ? currentUsername : currentCharacter.name,
+                    isComment: message.isComment ?? false,
+                    disabled: message.disabled ?? false,
+                    isOptimizedStreamingMessage: activeStreamingMessage,
+                    streamingOptimizationMode: performanceMode,
+                    rawStreamingText: text,
+                };
                 chatBody.insertBefore(b, previous ? previous.nextSibling : chatBody.firstChild);
                 previous = b;
                 if (row) releaseRow(row);
-                rows.set(i, {
+                const mountedFar = (stagedBatch && i < batchFrom) || (freshRender && charsBefore >= REVEAL_FIRST_CHARS);
+                const newRow: Row = {
                     element: b,
-                    inst,
+                    inst: null,
+                    pendingProps: mountProps,
+                    mountedFar,
+                    destroyed: false,
                     text,
                     id: message.chatId,
                     role: message.role,
@@ -313,9 +387,9 @@
                     active: activeStreamingMessage,
                     streaming: isStreaming,
                     reroll: isRerollTarget,
-                });
-                const mountedFar = (stagedBatch && i < batchFrom) || (freshRender && charsBefore >= REVEAL_FIRST_CHARS);
-                offscreenSkipper?.observe(b, mountedFar);
+                };
+                rows.set(i, newRow);
+                scheduleMount(newRow);
             } else {
                 // Keep DOM order consistent if newer rows were inserted ahead of this row.
                 const expectedNext = previous ? previous.nextSibling : chatBody.firstChild;
@@ -328,7 +402,7 @@
                     row.text = text;
                     row.mode = performanceMode;
                     row.active = true;
-                    row.inst.updateStreamingDisplay?.({
+                    applyStreamingDisplay(row, {
                         isOptimizedStreamingMessage: true,
                         streamingOptimizationMode: performanceMode,
                         rawStreamingText: text,
@@ -340,7 +414,7 @@
                     row.swipeCount = swipeCount;
                     // A message that stopped being the reroll target must also drop its
                     // swipe-delete control: onDeleteSwipe acts on the current last message.
-                    row.inst.updateRerollTarget?.(rerollTargetState(message, isRerollTarget));
+                    applyRerollTarget(row, rerollTargetState(message, isRerollTarget));
                 }
             }
         }
@@ -358,11 +432,18 @@
 
     onDestroy(() => {
         console.log('Unmounting Chats');
+        componentDestroyed = true;
+        pendingMounts.length = 0;
         cancelReveal();
         offscreenSkipper?.destroy();
         offscreenSkipper = null;
         for (const row of rows.values()) {
-            unmount(row.inst);
+            row.destroyed = true;
+            row.pendingProps = null;
+            if (row.inst) {
+                unmount(row.inst);
+                row.inst = null;
+            }
         }
         rows.clear();
     });
@@ -435,7 +516,7 @@
         const row = rows.get(i);
         if (!row?.active || row.id !== msg.chatId || row.text === text) return;
         row.text = text;
-        row.inst.updateStreamingDisplay?.({
+        applyStreamingDisplay(row, {
             isOptimizedStreamingMessage: true,
             streamingOptimizationMode: row.mode,
             rawStreamingText: text,

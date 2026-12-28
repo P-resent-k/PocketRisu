@@ -473,7 +473,15 @@
             }
         );
 
-        observer.observe(bodyRoot);
+        // Chat.svelte binds bodyRoot to an inline <span class="chattext">; in
+        // Chromium, IntersectionObserver on an inline span wrapping block
+        // children can stall at isIntersecting=false in long chats. Observe the
+        // wrapping block container when bodyRoot itself is inline.
+        const observeTarget =
+            typeof window !== 'undefined' && getComputedStyle(bodyRoot).display === 'inline'
+                ? (bodyRoot.parentElement ?? bodyRoot)
+                : bodyRoot;
+        observer.observe(observeTarget);
 
         return () => {
             observer.disconnect();
