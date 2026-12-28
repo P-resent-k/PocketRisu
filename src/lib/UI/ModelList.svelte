@@ -7,6 +7,7 @@
     import { ArrowLeft, ChevronRight, TriangleAlert } from "@lucide/svelte";
     import ShButton from "./GUI/ShButton.svelte";
     import ShSwitch from "./GUI/ShSwitch.svelte";
+    import { portalToBody } from "./GUI/portalAction";
 
     interface Props {
         value?: string;
@@ -157,7 +158,7 @@
 
 {#if openOptions && !embedded}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="fixed top-0 w-full h-full left-0 bg-black/50 z-50 flex justify-center items-center" role="button" tabindex="0" onclick={() => {
+    <div use:portalToBody class="fixed top-0 w-full h-full left-0 bg-black/50 z-50 flex justify-center items-center text-textcolor" role="button" tabindex="0" onclick={() => {
         openOptions = false
     }}>
         <div class="w-96 max-w-full max-h-full overflow-x-hidden bg-bgcolor p-4 flex flex-col" role="button" tabindex="0" onclick={(e)=>{
