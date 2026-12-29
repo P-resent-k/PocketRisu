@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Database } from '../../storage/database.svelte'
 import { cacheFullAssetManifest } from '../../storage/assetManifestCache'
 import { DBState } from '../../stores.svelte'
-import { risuChatParser } from '../parser.svelte'
+import { hasPotentialCbs, risuChatParser } from '../parser.svelte'
 import { loadRapidCBS } from '../rapidcbs'
 
 //#region module mocks
@@ -309,5 +309,112 @@ describe('with the engine loaded', () => {
     render('{{user}}', false, { functions: new Map() })
     render('{{user}}', false, { callStack: 1 })
     expect(rcbsChatParser).not.toHaveBeenCalled()
+  })
+
+  test('bypasses CBS parsing for plain text while preserving edge-case syntax and callStack limits', () => {
+    DBState.db = createDb() as unknown as Database
+    const plainCases = [
+      '',
+      'Hello world 한국어 12345',
+      '<div class="card">Hello <b>world</b></div>',
+      '<style>body { color: red; } .box { margin: 0; }</style>',
+      '{"json": [1, 2, 3]}',
+      'a}}b and a#}b and \\{escaped\\} and \\n',
+      '<user > < user> <!-- comment -->',
+    ]
+    for (const sample of plainCases) {
+      expect(hasPotentialCbs(sample)).toBe(false)
+      expect(risuChatParser(sample)).toBe(sample)
+    }
+    expect(rcbsChatParser).not.toHaveBeenCalled()
+
+    // Potential CBS tokens (including unclosed `{#` and angle placeholders) stay on the parser path.
+    for (const dynamic of ['{{user}}', '<user>', '<CHAR>', '<bot>', '{#if 1}ok#}', '<style>{#panel{color:red}}</style>']) {
+      expect(hasPotentialCbs(dynamic)).toBe(true)
+    }
+    expectSame('<user> <CHAR> <bot>')
+    vi.mocked(rcbsChatParser).mockClear()
+    expectSame('<style>{#panel{color:red}}</style>')
+
+    // Recursive callStack limit is still enforced even on plain text.
+    expect(risuChatParser('plain', { callStack: 20 })).toBe('ERROR: Call stack limit reached')
+  })
+
+  test('caches immutable host lookups within a single render without leaking across renders', () => {
+    const db = createDb() as unknown as Database
+    db.modules[0].id = 'm-per-render-cache'
+    db.enabledModules = ['m-per-render-cache']
+    DBState.db = db
+
+    let usernameReads = 0
+    let globalReads = 0
+    let enabledModulesReads = 0
+    let messageReads = 0
+    let currentUsername = 'UserOne'
+    let currentGlobals: Record<string, string> = { toggle_on: '1' }
+    let currentEnabledModules = ['m-per-render-cache']
+    const origMessages = db.characters[0].chats[0].message
+
+    Object.defineProperty(db, 'username', {
+      configurable: true,
+      get: () => {
+        usernameReads++
+        return currentUsername
+      },
+    })
+    Object.defineProperty(db, 'globalChatVariables', {
+      configurable: true,
+      get: () => {
+        globalReads++
+        return currentGlobals
+      },
+    })
+    Object.defineProperty(db, 'enabledModules', {
+      configurable: true,
+      get: () => {
+        enabledModulesReads++
+        return currentEnabledModules
+      },
+    })
+    Object.defineProperty(db.characters[0].chats[0], 'message', {
+      configurable: true,
+      get: () => {
+        messageReads++
+        return origMessages
+      },
+    })
+
+    const stringifySpy = vi.spyOn(JSON, 'stringify')
+    try {
+      const tpl =
+        '{{#each::keep [1,2,3,4,5,6,7,8,9,10] as n}}' +
+        '{{user}}|{{char}}|{{getglobalvar::toggle_on}}|{{moduleenabled::ns}}|{{moduleassetlist::ns}}|{{assetlist}}|{{chardisplayasset}}|' +
+        '{{/each}}{{history}}::{{history}}::{{lorebook}}::{{lorebook}}'
+
+      const first = risuChatParser(tpl, { chatID: 1 })
+      expect(rcbsChatParser).toHaveBeenCalledOnce()
+      expect(usernameReads).toBe(1)
+      expect(globalReads).toBe(1)
+      // Once for findModule() and once for getModuleLorebooks() (not 20x for the loop).
+      expect(enabledModulesReads).toBe(2)
+      expect(messageReads).toBe(1)
+      // 2 chat messages + 3 lorebooks (char + chat + module) serialized once each across repeated {{history}}/{{lorebook}}.
+      expect(stringifySpy).toHaveBeenCalledTimes(5)
+
+      // Exact match against legacy parser on the same state.
+      db.useLegacyCBS = true
+      const legacy = risuChatParser(tpl, { chatID: 1 })
+      expect(first).toBe(legacy)
+
+      // Next render immediately observes updated host values (no cross-render cache).
+      db.useLegacyCBS = false
+      currentUsername = 'UserTwo'
+      currentGlobals = { toggle_on: '0' }
+      currentEnabledModules = []
+      const second = risuChatParser('{{user}}|{{getglobalvar::toggle_on}}|{{moduleenabled::ns}}|{{metadata::mobile}}')
+      expect(second).toBe('UserTwo|0|0|0')
+    } finally {
+      stringifySpy.mockRestore()
+    }
   })
 })

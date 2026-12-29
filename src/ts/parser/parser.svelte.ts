@@ -9,6 +9,7 @@ import { assetUrl } from '../storage/assetUrl';
 import { isNodeServer } from "src/ts/platform"
 import { getChatVar, setChatVar, getGlobalChatVar } from './chatVar.svelte';
 import { tryRapidCBS } from './rapidcbs';
+import { hasPotentialCbs } from './cbsSyntax';
 import { processScriptFull } from '../process/scripts';
 import { get } from 'svelte/store';
 import css, { type CssAtRuleAST } from '@adobe/css-tools'
@@ -2081,8 +2082,13 @@ export type ChatParserOptions = {
     cbsConditions?:CbsConditions
 }
 
+export { hasPotentialCbs }
+
 export function risuChatParser(da:string, arg:ChatParserOptions = {}):string{
     if (da == null) return ''
+    if (!arg.callStack && typeof da === 'string' && !hasPotentialCbs(da)) {
+        return da
+    }
     const chatID = arg.chatID ?? -1
     const db = arg.db ?? DBState.db
     let chara = arg.chara || null

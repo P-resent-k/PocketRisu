@@ -146,3 +146,27 @@ test('returns "null" for undefined variables', () => {
     })
   )
 })
+
+test('invalidates cached default variable maps on changes and preserves precedence and write-then-read', () => {
+  DBState.db.characters[0].defaultVariables = 'hp=10\nhp=99\nshared=char'
+  DBState.db.templateDefaultVariables = 'shared=template\ntpl=7'
+
+  // First duplicate key wins and character defaults win over template defaults.
+  expect(getChatVar('hp')).toBe('10')
+  expect(getChatVar('shared')).toBe('char')
+  expect(getChatVar('tpl')).toBe('7')
+
+  // Updating either default string immediately reflects new values.
+  DBState.db.characters[0].defaultVariables = 'hp=25\nmp=40'
+  DBState.db.templateDefaultVariables = 'shared=template2\ntpl=8'
+  expect(getChatVar('hp')).toBe('25')
+  expect(getChatVar('mp')).toBe('40')
+  expect(getChatVar('shared')).toBe('template2')
+  expect(getChatVar('tpl')).toBe('8')
+
+  // Write overrides default; unsetting falls back to the current default.
+  setChatVar('hp', '50')
+  expect(getChatVar('hp')).toBe('50')
+  setChatVar('hp', undefined as unknown as string)
+  expect(getChatVar('hp')).toBe('25')
+})

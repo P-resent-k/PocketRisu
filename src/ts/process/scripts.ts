@@ -6,6 +6,7 @@ import { alertConfirm, alertError, notifySuccess } from "../alert";
 import { language } from "src/lang";
 import { selectSingleFile } from "../util";
 import { assetRegex, type CbsConditions, risuChatParser as risuChatParserOrg, type simpleCharacterArgument } from "../parser/parser.svelte";
+import { hasPotentialCbs } from "../parser/cbsSyntax";
 import { hydrateAssetListsForCbs } from "../parser/assetListHydration";
 import { getModuleAssets, getModuleRegexScripts, getModules } from "./modules";
 import { HypaProcesser } from "./memory/hypamemory";
@@ -142,7 +143,7 @@ function parseScriptCBS(text: string, chatID: number, cbsConditions: CbsConditio
     let current = text
     for (let pass = 0; pass < MAX_SCRIPT_CBS_PASSES; pass++) {
         const next = risuChatParser(current, { chatID, cbsConditions })
-        if (next === current || (!next.includes('{') && !next.includes('<'))) {
+        if (next === current || !hasPotentialCbs(next)) {
             return next
         }
         current = next
