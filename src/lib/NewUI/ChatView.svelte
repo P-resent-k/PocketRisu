@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from 'svelte'
     import { ArrowLeftIcon, BotIcon, ChevronDownIcon, PanelLeftIcon, PanelRightIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
@@ -42,6 +43,12 @@
         syncLayer('charEdit', nuState.charEdit, () => {
             nuState.charEdit = false
         })
+    })
+
+    // Effects stop with the component (e.g. Settings replaces it), so release here.
+    onDestroy(() => {
+        syncLayer('inspector', false, () => {})
+        syncLayer('charEdit', false, () => {})
     })
 
     let seenRequest = nuState.inspectorRequest

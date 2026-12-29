@@ -2,6 +2,7 @@ import { assertDbFieldFilter, dropFieldFilteredKeys, FIELD_FILTERED_KEYS_TAG, pa
 import { patchPluginDatabase } from "./pluginDatabasePatch";
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginV2, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type PluginV2ProviderResult, type RisuPlugin } from "../plugins.svelte";
 import { SandboxHost } from "./factory";
+import { fullscreenPluginFrames } from "./pluginScreens";
 import { getCurrentChat, getDatabase, normalizeChat } from "src/ts/storage/database.svelte";
 import { resolveClassicModelId } from "src/ts/process/request/modelPresetBinding";
 import { fetchChatFromServer, saveChatToServer } from "src/ts/storage/chatStorage";
@@ -703,7 +704,6 @@ const pluginPermissionGate = createPluginPermissionGate({
 // also covered the app's own alerts — among them the permission prompt the
 // plugin itself is waiting on, so it could hang forever. While an alert is
 // open the frame drops below the alert layer (z-50).
-const fullscreenPluginFrames = new Set<HTMLIFrameElement>()
 let appAlertOpen = false
 let alertLayerWatched = false
 

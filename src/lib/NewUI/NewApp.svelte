@@ -22,6 +22,7 @@
     } from 'src/ts/stores.svelte'
     import { assetViewerStore } from 'src/ts/assetViewer.svelte'
     import { deselectCharacter } from 'src/ts/characters'
+    import { closeTopPluginScreen, fullscreenPluginFrames } from 'src/ts/plugins/apiV3/pluginScreens'
     import CharacterManager from 'src/lib/CharacterManager/CharacterManager.svelte'
     import Navigator from './Navigator.svelte'
     import Home from './Home.svelte'
@@ -84,6 +85,8 @@
     }
 
     function handleNativeBack(): boolean {
+        // A plugin screen covers everything but alerts, including modals left open behind it.
+        if (get(alertStore).type === 'none' && closeTopPluginScreen()) return true
         // Let bridge.js close PocketRisu global modals/pickers on top of the shell first.
         if (hasHigherGlobalOverlay()) return false
         return closeTopLayerFromShell()
@@ -130,6 +133,9 @@
         syncLayer('mobileChars', layout === 'phone' && nuState.mobileTab === 'characters', () => {
             nuState.mobileTab = 'home'
         })
+    })
+    $effect(() => {
+        syncLayer('pluginScreen', fullscreenPluginFrames.size > 0, () => closeTopPluginScreen())
     })
     $effect(() => {
         if (layout === 'wide') nuState.navOpen = false

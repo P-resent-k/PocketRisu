@@ -114,6 +114,33 @@ describe('NewUI nav layer stack & Android back integration', () => {
         expect(events).toEqual(['close:settingsSubpage', 'close:settings'])
     })
 
+    it('keeps the layer opened above one that closes in the same update', () => {
+        vi.spyOn(history, 'back').mockImplementation(() => {})
+        const events: string[] = []
+
+        // Settings picked from the drawer: the new layer is pushed before the drawer's is released.
+        syncLayer('nav', true, () => events.push('close:nav'))
+        syncLayer('settings', true, () => events.push('close:settings'))
+        syncLayer('nav', false, () => events.push('close:nav'))
+
+        expect(closeTopLayerFromShell()).toBe(true)
+        vi.advanceTimersByTime(300)
+        expect(events).toEqual(['close:settings'])
+    })
+
+    it('drops the history entries of layers closed together in a single traversal', async () => {
+        const go = vi.spyOn(history, 'go').mockImplementation(() => {})
+        syncLayer('settings', true, () => {})
+        syncLayer('settingsSubpage', true, () => {})
+
+        syncLayer('settings', false, () => {})
+        syncLayer('settingsSubpage', false, () => {})
+        await Promise.resolve()
+
+        expect(go.mock.calls).toEqual([[-2]])
+        expect(hasOpenShellLayers()).toBe(false)
+    })
+
     it('persists wide-mode left panel collapse state via localStorage', () => {
         setNavCollapsed(false)
         expect(nuState.navCollapsed).toBe(false)

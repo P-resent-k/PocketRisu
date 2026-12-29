@@ -79,6 +79,7 @@ let pendingShellBacks = 0
 let shellBackTimer: ReturnType<typeof setTimeout> | null = null
 let latePops = 0
 let latePopsUntil = 0
+let staleEntries = 0
 
 function armShellBackTimer() {
     if (shellBackTimer !== null) clearTimeout(shellBackTimer)
@@ -124,6 +125,23 @@ function onPopState() {
     top?.close()
 }
 
+// History entries of layers the app closed itself are dropped in one traversal
+// per tick: browsers may merge back-to-back history.go() calls into one.
+function dropHistoryEntry() {
+    if (staleEntries++ > 0) return
+    queueMicrotask(() => {
+        const count = staleEntries
+        staleEntries = 0
+        if (count === 0) return
+        ignorePops += 1
+        try {
+            history.go(-count)
+        } catch {
+            ignorePops -= 1
+        }
+    })
+}
+
 let listening = false
 
 export function startBackHandling() {
@@ -140,6 +158,8 @@ export function stopBackHandling() {
     pendingShellBacks = 0
     armShellBackTimer()
     latePops = 0
+    ignorePops = 0
+    staleEntries = 0
 }
 
 export function hasOpenShellLayers(): boolean {
@@ -175,22 +195,16 @@ export function syncLayer(id: string, isOpen: boolean, close: () => void) {
             // No history API available.
         }
     } else if (!isOpen && index !== -1) {
-        const removed = layers.length - index
-        layers.splice(index)
-        const covered = Math.min(pendingShellBacks, removed)
-        if (covered > 0) {
-            pendingShellBacks -= covered
+        // Drop only this layer. One opened above it in the same update (e.g.
+        // Settings picked from the drawer as it closes) keeps its way back.
+        const coveredByShellBack = index >= layers.length - pendingShellBacks
+        layers.splice(index, 1)
+        if (coveredByShellBack) {
+            pendingShellBacks--
             armShellBackTimer()
-            expectLatePops(covered)
-        }
-        const rest = removed - covered
-        if (rest > 0) {
-            ignorePops += 1
-            try {
-                history.go(-rest)
-            } catch {
-                ignorePops -= 1
-            }
+            expectLatePops(1)
+        } else {
+            dropHistoryEntry()
         }
     }
 }
